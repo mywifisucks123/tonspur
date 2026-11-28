@@ -146,6 +146,36 @@ export async function findLocal(dzTrack) {
 
 export function forgetMatches() {
   cache.map.clear();
+  indexCache = null;
+}
+
+// Alle Songs auf einmal laden und im Speicher abgleichen – bei großen Playlists (Sammlung,
+// Lieblingssongs) viel schneller als jeden Song einzeln in Jellyfin zu suchen.
+let indexCache = null;
+export async function trackIndex({ maxAge = 30000 } = {}) {
+  if (indexCache && Date.now() - indexCache.at < maxAge) return indexCache;
+  const uid = await userId();
+  const byTitle = new Map();
+  for (let start = 0; ; start += 1000) {
+    const res = await jf(
+      `/Items?userId=${uid}&Recursive=true&IncludeItemTypes=Audio&StartIndex=${start}&Limit=1000&EnableUserData=false&EnableImages=false`,
+      { timeout: 60000 },
+    );
+    const list = res?.Items ?? [];
+    for (const i of list) {
+      const t = mapTrack(i);
+      const k = norm(t.title);
+      if (!byTitle.has(k)) byTitle.set(k, []);
+      byTitle.get(k).push(t);
+    }
+    if (!list.length || start + list.length >= (res.TotalRecordCount ?? 0)) break;
+  }
+  indexCache = {
+    at: Date.now(),
+    size: [...byTitle.values()].reduce((n, l) => n + l.length, 0),
+    find: (track) => (byTitle.get(norm(track.title)) ?? []).find((c) => matches(track, c)) ?? null,
+  };
+  return indexCache;
 }
 
 export function streamUrl(id) {

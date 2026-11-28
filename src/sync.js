@@ -83,6 +83,17 @@ export async function setMode(id, mode) {
   return get(id);
 }
 
+/** Sammlung (collection.js) als Jellyfin-Playlist führen. Inhalt liegt als Import vor. */
+export async function setCollection(id, enabled) {
+  if (!enabled) {
+    delete state[id]; // Jellyfin-Playlist bleibt bestehen
+  } else {
+    state[id] = { mode: 'mirror', ...(state[id] ?? {}), enabled: true, collection: true };
+  }
+  await save();
+  if (enabled) await build(id).catch((err) => log('sync', `${id}: ${err.message}`));
+}
+
 /** Spotify-Link direkt synchronisieren (ohne vorherigen Import, z. B. Lieblingssongs). Läuft im Hintergrund. */
 export async function addLink(link, mode) {
   const ref = spotify.parseLink(link);
@@ -107,6 +118,8 @@ export async function setEnabled(id, enabled) {
 /** Spotify neu lesen, Downloads anstoßen, Jellyfin-Playlist aktualisieren. */
 export async function refresh(id) {
   if (running.has(id)) return state[id];
+  // Sammlungs-Playlists kommen nicht von Spotify – nur neu aufbauen
+  if (state[id]?.collection) return build(id).then(() => state[id]);
   running.add(id);
   const s = state[id];
   try {
@@ -179,13 +192,13 @@ export async function build(id) {
     wanted = [...current, ...s.history.filter((t) => !now.has(key(t)))];
   }
 
-  // Frisch nachsehen: "noch nicht da" darf nicht aus dem Zwischenspeicher kommen
-  jellyfin.forgetMatches();
+  // Bibliothek einmal komplett laden und im Speicher abgleichen (höchstens 30 s alt)
+  const index = await jellyfin.trackIndex();
   const ids = [];
   const names = new Map();
   let pending = 0;
   for (const t of wanted) {
-    const hit = await jellyfin.findLocal(t).catch(() => null);
+    const hit = index.find(t);
     if (hit && !ids.includes(hit.id)) {
       ids.push(hit.id);
       names.set(hit.id, `${hit.artist} – ${hit.title}`);
@@ -237,6 +250,7 @@ async function refreshAll() {
 }
 
 async function buildAll() {
+  jellyfin.forgetMatches(); // frischer Index nach dem Scan
   for (const [id, s] of Object.entries(state)) {
     if (!s.enabled || running.has(id)) continue;
     await build(id).catch((err) => log('sync', `${id}: ${err.message}`));

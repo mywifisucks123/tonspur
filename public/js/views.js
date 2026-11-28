@@ -578,6 +578,7 @@ const LIB_TABS = [
   ['albums', 'Alben'],
   ['playlists', 'Playlists'],
   ['spotify', 'Spotify'],
+  ['collection', 'Sammlung'],
   ['local', 'Mac Mini'],
   ['downloads', 'Downloads'],
   ['status', 'Status'],
@@ -620,6 +621,10 @@ export function libraryView(initialTab, message) {
         renderPlaylists(imported.map((p) => (on.has(p.id) ? { ...p, owner: [p.owner, 'Jellyfin-Sync'].filter(Boolean).join(' · ') } : p)));
       }
       else if (tab === 'spotify') await renderSpotify();
+      else if (tab === 'collection') {
+        await renderCollection();
+        timer = setInterval(() => refreshCollection().catch(() => {}), 5000);
+      }
       else if (tab === 'local') {
         body.innerHTML = skeleton(4);
         const albums = await api.libraryAlbums();
@@ -784,6 +789,77 @@ export function libraryView(initialTab, message) {
       <p class="footnote">„Synchronisieren“ legt die Playlist in Jellyfin an und lädt alle Songs. Ob alte Songs drin bleiben, stellst du auf der Playlist-Seite ein. Große Listen (Lieblingssongs) brauchen beim ersten Mal etwas.</p>`;
   }
 
+  // --- Sammlung: Jahrzehnte und Genres in großen Mengen ------------------------
+  const SIZES = [0, 100, 250, 500, 1000, 2000];
+  const gb = (bytes) => `${(bytes / 1e9).toFixed(bytes < 1e10 ? 1 : 0).replace('.', ',')} GB`;
+  const num = (n) => Number(n).toLocaleString('de-DE');
+
+  function colStatus(c) {
+    if (!c.target) return '';
+    if (c.status === 'collecting') return 'wird zusammengestellt …';
+    if (c.status === 'error') return `Fehler: ${c.error}`;
+    if (c.status === 'ready') return `${num(c.inLibrary)} von ${num(c.count)} in Jellyfin`;
+    return 'wartet';
+  }
+
+  function colSummary(st) {
+    const selected = [...body.querySelectorAll('[data-col-size]')].reduce((sum, el) => sum + Number(el.value), 0);
+    const days = Math.ceil(st.queue / Math.max(1, st.dailyLimit));
+    return html`<div class="panel-sub">Ausgewählt: ${num(selected)} Songs ≈ ${gb(selected * st.mbPerSong * 1e6)}${st.disk ? ` · frei: ${gb(st.disk.free)}` : ''} (Songs, die in mehreren Kategorien stehen, werden nur einmal geladen)</div>
+      <div class="panel-sub">${st.queue ? `Warteschlange: ${num(st.queue)} · heute ${num(st.today)} von ${num(st.dailyLimit)} · noch etwa ${days} ${days === 1 ? 'Tag' : 'Tage'}` : st.queuedTotal ? `Alle ${num(st.queuedTotal)} Songs eingereiht.` : 'Noch nichts ausgewählt.'}${st.failed ? ` · ${num(st.failed)} fehlgeschlagen` : ''}${st.paused ? ' · pausiert' : ''}</div>
+      ${st.notice ? `<p class="warn">${esc(st.notice)}</p>` : ''}`;
+  }
+
+  async function renderCollection() {
+    body.innerHTML = skeleton(4);
+    const st = await api.collection();
+    if (tab !== 'collection') return;
+    const groups = [...new Set(st.categories.map((c) => c.group))];
+    body.innerHTML = html`<div class="panel">
+        <div class="panel-title">Bibliothek aufbauen</div>
+        <div class="panel-sub">Wähle Jahrzehnte und Genres. Tonspur sucht bei Deezer die passenden Playlists und nimmt die Songs, die dort am häufigsten vorkommen – also die Klassiker zuerst. Jede Kategorie wird in Jellyfin eine eigene Playlist (z. B. „80er (Sammlung)“). Geladen wird nur in MP3 320, über mehrere Tage verteilt.</div>
+      </div>
+      ${groups
+        .map(
+          (g) => html`<h2 class="col-group">${esc(g)}</h2><div class="col-list">${st.categories
+            .filter((c) => c.group === g)
+            .map(
+              (c) => html`<div class="col-row">
+                <div class="col-name"><div>${esc(c.name)}</div><div class="col-status" data-col-status="${c.id}">${esc(colStatus(c))}</div></div>
+                <select data-col-size="${c.id}">${[...new Set([...SIZES, c.target])].sort((x, y) => x - y).map((n) => `<option value="${n}" ${n === c.target ? 'selected' : ''}>${n ? num(n) : '–'}</option>`).join('')}</select>
+              </div>`,
+            )
+            .join('')}</div>`,
+        )
+        .join('')}
+      <div class="panel">
+        <div class="row-inline">Pro Tag höchstens
+          <select data-col-limit>${[300, 500, 1000, 1500, 2000].map((n) => `<option value="${n}" ${n === st.dailyLimit ? 'selected' : ''}>${num(n)} Songs</option>`).join('')}</select></div>
+        <div data-col-summary>${colSummary(st)}</div>
+        <div class="row-buttons">
+          <button class="btn small primary-red" data-col-apply>Übernehmen</button>
+          ${st.queue ? `<button class="btn small" data-col-pause="${st.paused ? '' : '1'}">${st.paused ? 'Fortsetzen' : 'Pausieren'}</button>` : ''}
+        </div>
+        <p class="footnote" style="padding:8px 0 0">Mehr als etwa 1.000 Songs am Tag fallen bei Deezer eher auf. Auf „–“ stellen entfernt eine Kategorie aus der Warteschlange; schon geladene Songs und die Playlist bleiben.</p>
+      </div>`;
+    body.querySelectorAll('[data-col-size]').forEach((el) =>
+      el.addEventListener('change', () => (body.querySelector('[data-col-summary]').innerHTML = colSummary(st))),
+    );
+    body.collectionState = st;
+  }
+
+  async function refreshCollection() {
+    if (tab !== 'collection') return;
+    const st = await api.collection();
+    for (const c of st.categories) {
+      const el = body.querySelector(`[data-col-status="${c.id}"]`);
+      if (el) el.textContent = colStatus(c);
+    }
+    const sum = body.querySelector('[data-col-summary]');
+    if (sum) sum.innerHTML = colSummary(st);
+    body.collectionState = st;
+  }
+
   // --- Status: Aufräumen, Qualität, Push -------------------------------------
   async function renderExtras() {
     const box = document.createElement('div');
@@ -907,6 +983,19 @@ export function libraryView(initialTab, message) {
       act(el, () => api.startUpgrade(), (r) => `${r.started} Songs werden gesucht und in 320 neu geladen – Fortschritt unter Downloads`);
     } else if ((el = t.closest('[data-upgrade-reset]'))) {
       act(el, () => api.resetUpgrade(), 'Zurückgesetzt');
+    } else if ((el = t.closest('[data-col-apply]'))) {
+      const st = body.collectionState;
+      const targets = {};
+      body.querySelectorAll('[data-col-size]').forEach((s) => {
+        const n = Number(s.value);
+        const before = st?.categories.find((c) => c.id === s.dataset.colSize)?.target ?? 0;
+        if (n !== before) targets[s.dataset.colSize] = n;
+      });
+      const dailyLimit = Number(body.querySelector('[data-col-limit]').value);
+      act(el, () => api.setCollection({ targets, dailyLimit }), Object.keys(targets).length ? 'Übernommen – die Kategorien werden jetzt zusammengestellt' : 'Gespeichert');
+    } else if ((el = t.closest('[data-col-pause]'))) {
+      const paused = Boolean(el.dataset.colPause);
+      act(el, () => api.setCollection({ paused }), paused ? 'Pausiert' : 'Geht weiter');
     } else if ((el = t.closest('[data-lyrics-run]'))) {
       act(el, () => api.runLyrics(false), 'Suche gestartet – läuft im Hintergrund');
     } else if ((el = t.closest('[data-lyrics-retry]'))) {

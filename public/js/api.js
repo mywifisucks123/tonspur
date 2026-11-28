@@ -73,6 +73,8 @@ export const api = {
   resetUpgrade: () => request('/upgrade/reset', { method: 'POST' }),
   lyrics: () => request('/lyrics'),
   runLyrics: (retryNone) => request('/lyrics/run', { method: 'POST', body: { retryNone } }),
+  collection: () => request('/collection'),
+  setCollection: (body) => request('/collection', { method: 'POST', body }),
   runSync: (id) => request(`/sync/${encodeURIComponent(id)}/run`, { method: 'POST' }),
   health: () => request('/health'),
 };

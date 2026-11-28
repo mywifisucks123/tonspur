@@ -51,6 +51,7 @@ export function mapTrack(t, album) {
     preview: t.preview || null,
     explicit: Boolean(t.explicit_lyrics),
     isrc: t.isrc ?? null,
+    rank: t.rank ?? 0,
   };
 }
 
@@ -133,6 +134,18 @@ export async function chart() {
     artists: c.artists.data.map(mapArtist),
     playlists: (c.playlists?.data ?? []).map(mapPlaylist),
   };
+}
+
+/** Playlist-Suche mit Angaben zur Auswahl (Ersteller, Titelanzahl, Bild). */
+export async function searchPlaylists(q, limit = 25) {
+  const r = await cached(`/search/playlist?q=${encodeURIComponent(q)}&limit=${limit}`, 24 * 60 * 60 * 1000);
+  return (r.data ?? []).map((p) => ({
+    id: String(p.id),
+    title: p.title ?? '',
+    owner: p.user?.name ?? p.creator?.name ?? '',
+    nbTracks: p.nb_tracks ?? 0,
+    cover: p.picture_xl ?? p.picture_big ?? null,
+  }));
 }
 
 export async function searchTracks(q, limit = 10) {

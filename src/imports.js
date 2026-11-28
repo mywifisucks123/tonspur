@@ -24,6 +24,7 @@ export function get(id) {
 
 export function list() {
   return Object.values(data)
+    .filter((p) => p.kind !== 'collection')
     .sort((a, b) => b.importedAt - a.importedAt)
     .map(({ tracks, missing, ...rest }) => rest);
 }

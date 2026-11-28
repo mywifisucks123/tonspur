@@ -1,0 +1,289 @@
+// Sammlung: Bibliothek in großen Mengen aufbauen – die bekanntesten Songs je Jahrzehnt und Genre.
+//
+// Quelle sind Deezers Playlists zum Thema (Redaktions-Playlists bevorzugt). Ein Song, der in
+// vielen davon steht, ist ein Klassiker → er kommt zuerst. Danach entscheidet Deezers
+// Beliebtheit. Geladen wird gedrosselt (Tageslimit), nur über Deezer in mind. MP3 320 und ohne
+// YouTube-Rückfall. Jede Kategorie wird eine eigene Jellyfin-Playlist ("80er (Sammlung)").
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { config } from './config.js';
+import * as deemix from './deemix.js';
+import * as deezer from './deezer.js';
+import * as downloads from './downloads.js';
+import * as imports from './imports.js';
+import * as notify from './notify.js';
+import { cleanTitle } from './spotify.js';
+import * as sync from './sync.js';
+import { HttpError, log, norm, readJson, writeJson } from './util.js';
+
+const FILE = path.join(config.dataDir, 'collection.json');
+const MB_PER_SONG = 9; // MP3 320, ~3:45
+const PARALLEL = 20; // so viele Sammlungs-Downloads gleichzeitig bei Deemix
+const PUMP_MS = Number(process.env.COLLECTION_PUMP_MS) || 60 * 1000; // *_MS nur zum Testen
+
+const D = 'Jahrzehnte';
+const G = 'Genres';
+export const CATEGORIES = [
+  { id: '60s', group: D, name: '60er', queries: ['60er Hits', '60s Hits', 'Best of 60s', 'Sixties Classics'], match: /60|sixties|sechziger/i },
+  { id: '70s', group: D, name: '70er', queries: ['70er Hits', '70s Hits', 'Best of 70s', 'Seventies Classics'], match: /70|seventies|siebziger/i },
+  { id: '80s', group: D, name: '80er', queries: ['80er Hits', '80s Hits', 'Best of 80s', 'Eighties Classics'], match: /80|eighties|achtziger/i },
+  { id: '90s', group: D, name: '90er', queries: ['90er Hits', '90s Hits', 'Best of 90s', 'Nineties Classics'], match: /90|nineties|neunziger/i },
+  { id: '00s', group: D, name: '2000er', queries: ['2000er Hits', '2000s Hits', 'Best of 2000s', 'Hits 2000-2009'], match: /2000|00s|00er|noughties|nuller/i },
+  { id: '10s', group: D, name: '2010er', queries: ['2010er Hits', '2010s Hits', 'Best of 2010s', 'Hits 2010-2019'], match: /2010|10s|10er|zehner/i },
+  { id: '20s', group: D, name: '2020er', queries: ['2020er Hits', '2020s Hits', 'Hits 2025', 'Hits 2024', 'Hits 2023'], match: /202\d|20s|20er/i },
+  { id: 'pop', group: G, name: 'Pop', queries: ['Pop Hits', 'Pop Classics', 'Top Pop'], match: /pop/i },
+  { id: 'rock', group: G, name: 'Rock', queries: ['Rock Classics', 'Rock Hits', 'Classic Rock'], match: /rock/i },
+  { id: 'hiphop', group: G, name: 'Hip-Hop', queries: ['Hip Hop Classics', 'Rap Hits', 'Hip Hop Hits'], match: /hip.?hop|rap/i },
+  { id: 'deutschrap', group: G, name: 'Deutschrap', queries: ['Deutschrap Hits', 'Deutschrap Klassiker', 'Deutschrap'], match: /deutsch.?rap|german rap/i },
+  { id: 'dance', group: G, name: 'Dance & House', queries: ['Dance Hits', 'House Hits', 'Dance Classics'], match: /dance|house|edm/i },
+  { id: 'electronic', group: G, name: 'Techno & Electronic', queries: ['Techno', 'Melodic Techno', 'Deep House', 'Electronic Hits'], match: /techno|electro|electronic|house/i },
+  { id: 'rnb', group: G, name: 'R&B & Soul', queries: ['R&B Hits', 'RnB Classics', 'Soul Classics'], match: /r&b|rnb|r'n'b|soul/i },
+  { id: 'deutschpop', group: G, name: 'Deutschpop', queries: ['Deutschpop', 'Deutsche Hits', 'Neue Deutsche Welle'], match: /deutsch|german|ndw|neue deutsche/i },
+  { id: 'schlager', group: G, name: 'Schlager & Party', queries: ['Schlager Hits', 'Party Schlager', 'Schlager Klassiker'], match: /schlager|party/i },
+  { id: 'indie', group: G, name: 'Indie & Alternative', queries: ['Indie Hits', 'Alternative Hits', 'Indie Rock'], match: /indie|alternative/i },
+  { id: 'metal', group: G, name: 'Metal & Hard Rock', queries: ['Metal Classics', 'Metal Hits', 'Hard Rock Classics'], match: /metal|hard rock/i },
+  { id: 'funk', group: G, name: 'Funk & Disco', queries: ['Funk Classics', 'Disco Hits', 'Disco Classics'], match: /funk|disco/i },
+  { id: 'reggae', group: G, name: 'Reggae & Dancehall', queries: ['Reggae Classics', 'Reggae Hits', 'Dancehall Hits'], match: /reggae|dancehall/i },
+  { id: 'latin', group: G, name: 'Latin', queries: ['Latin Hits', 'Reggaeton Hits', 'Latin Pop'], match: /latin|reggaeton|latino/i },
+  { id: 'chill', group: G, name: 'Chill & Lounge', queries: ['Chill Hits', 'Chillout Lounge', 'Relax Chill'], match: /chill|lounge|relax/i },
+  { id: 'jazz', group: G, name: 'Jazz', queries: ['Jazz Classics', 'Jazz Essentials', 'Smooth Jazz'], match: /jazz/i },
+  { id: 'classical', group: G, name: 'Klassik', queries: ['Klassik Hits', 'Classical Essentials', 'Best of Classical'], match: /klassik|classical/i },
+  { id: 'country', group: G, name: 'Country', queries: ['Country Hits', 'Country Classics'], match: /country/i },
+  { id: 'film', group: G, name: 'Filmmusik', queries: ['Filmmusik', 'Movie Soundtracks', 'Best Movie Themes'], match: /film|movie|soundtrack/i },
+];
+const byId = new Map(CATEGORIES.map((c) => [c.id, c]));
+const importId = (catId) => `col-${catId}`;
+
+/**
+ * @type {{targets: Record<string, number>, cats: Record<string, {status: string, count?: number, sources?: string[], error?: string, at?: number}>,
+ *   queue: {id: string, cat: string}[], queued: number, dailyLimit: number, day: string, today: number, paused: boolean, notice: string|null}}
+ */
+let state;
+let collecting = false;
+let pumping = false;
+
+const save = () => writeJson(FILE, state).catch((err) => log('sammlung', err.message));
+const today = () => new Date().toISOString().slice(0, 10);
+
+export async function init() {
+  state = { targets: {}, cats: {}, queue: [], queued: 0, dailyLimit: 1000, day: today(), today: 0, paused: false, notice: null, ...(await readJson(FILE, {})) };
+  // Nach Neustart unterbrochene Zusammenstellung neu anstoßen
+  if (Object.values(state.cats).some((c) => c.status === 'collecting')) collectMissing().catch(() => {});
+  setInterval(() => pump().catch((err) => log('sammlung', err.message)), PUMP_MS);
+}
+
+// --- Zusammenstellen ----------------------------------------------------------
+
+const songKey = (t) => `${norm(t.artist)}|${norm(cleanTitle(t.title))}`;
+
+async function collect(cat, target) {
+  // Passende Playlists finden; Redaktions-Playlists von Deezer zuerst
+  const found = new Map();
+  for (const q of cat.queries) {
+    const list = await deezer.searchPlaylists(q, 25).catch(() => []);
+    list.forEach((p, i) => {
+      if (!cat.match.test(p.title) || p.nbTracks < 20) return;
+      const score = (/deezer/i.test(p.owner) ? 1000 : 0) + (25 - i) * 4 + Math.min(p.nbTracks, 300) / 10;
+      const prev = found.get(p.id);
+      if (!prev || prev.score < score) found.set(p.id, { ...p, score });
+    });
+  }
+  const chosen = [...found.values()].sort((a, b) => b.score - a.score).slice(0, Math.min(15, Math.max(6, Math.ceil(target / 60))));
+  if (!chosen.length) throw new Error('keine passenden Playlists bei Deezer gefunden');
+
+  // Wie oft steht ein Song in diesen Playlists? Häufig = Klassiker
+  const songs = new Map();
+  for (const p of chosen) {
+    const pl = await deezer.playlist(p.id).catch(() => null);
+    for (const t of pl?.tracks ?? []) {
+      if (t.duration < 60 || t.duration > 15 * 60) continue; // Intros, Mixe
+      const k = songKey(t);
+      const s = songs.get(k);
+      if (s) {
+        s.freq++;
+        if ((t.rank ?? 0) > (s.track.rank ?? 0)) s.track = t; // bekannteste Version behalten
+      } else {
+        songs.set(k, { track: t, freq: 1 });
+      }
+    }
+  }
+  const ranked = [...songs.values()].sort((a, b) => b.freq - a.freq || (b.track.rank ?? 0) - (a.track.rank ?? 0));
+  return {
+    tracks: ranked.slice(0, target).map((s, i) => ({ ...s.track, preview: null, position: i })),
+    sources: chosen.map((p) => p.title),
+    cover: chosen[0]?.cover ?? null,
+  };
+}
+
+async function collectMissing() {
+  if (collecting) return;
+  collecting = true;
+  try {
+    for (const [catId, target] of Object.entries(state.targets)) {
+      const c = state.cats[catId];
+      if (c?.status === 'ready' && c.target === target) continue;
+      const cat = byId.get(catId);
+      state.cats[catId] = { ...c, status: 'collecting', target };
+      await save();
+      try {
+        const { tracks, sources, cover } = await collect(cat, target);
+        await imports.save({
+          id: importId(catId),
+          source: 'dz',
+          kind: 'collection',
+          link: null,
+          title: `${cat.name} (Sammlung)`,
+          owner: 'Tonspur',
+          cover,
+          coverSmall: cover,
+          trackCount: tracks.length,
+          tracks,
+          missing: [],
+          missingTracks: [],
+          complete: true,
+          importedAt: Date.now(),
+        });
+        // In die Warteschlange, ohne Songs, die schon drin sind
+        const queued = new Set(state.queue.map((q) => q.id));
+        for (const t of tracks) if (!queued.has(t.id)) state.queue.push({ id: t.id, cat: catId });
+        state.cats[catId] = { status: 'ready', target, count: tracks.length, sources, at: Date.now() };
+        log('sammlung', `${cat.name}: ${tracks.length} Songs aus ${sources.length} Playlists`);
+        await sync.setCollection(importId(catId), true);
+      } catch (err) {
+        state.cats[catId] = { status: 'error', target, error: err.message, at: Date.now() };
+        log('sammlung', `${cat.name}: ${err.message}`);
+      }
+      await save();
+    }
+  } finally {
+    collecting = false;
+  }
+  pump().catch(() => {});
+}
+
+// --- Laden ---------------------------------------------------------------------
+
+async function pump() {
+  if (pumping || state.paused || !state.queue.length) return;
+  pumping = true;
+  try {
+    if (state.day !== today()) Object.assign(state, { day: today(), today: 0 });
+    if (deemix.quality().bitrate < 3) {
+      state.notice = 'Deemix lädt gerade nur MP3 128 (Premium abgelaufen?) – die Sammlung wartet, bis wieder 320 geht. Nach neuem Premium Tonspur neu starten.';
+      return;
+    }
+    if (state.today >= state.dailyLimit) {
+      state.notice = `Tageslimit erreicht (${state.dailyLimit}) – morgen geht es weiter.`;
+      return;
+    }
+    state.notice = null;
+    const open = downloads.list().filter((j) => j.reason?.startsWith('Sammlung') && ['queued', 'downloading'].includes(j.status)).length;
+    let room = Math.min(PARALLEL - open, state.dailyLimit - state.today);
+    while (room > 0 && state.queue.length) {
+      const item = state.queue.shift();
+      const cat = byId.get(item.cat);
+      try {
+        const job = await downloads.enqueue({ type: 'track', id: item.id, reason: `Sammlung ${cat?.name ?? ''}`.trim(), meta: { noFallback: true, minBitrate: 3 } });
+        // Nur frisch eingereihte zählen (nicht "schon da" oder schon früher geladen)
+        if (['queued', 'downloading'].includes(job.status)) {
+          state.today++;
+          state.queued++;
+          room--;
+        }
+      } catch (err) {
+        log('sammlung', `${item.id}: ${err.message}`);
+      }
+    }
+    if (!state.queue.length) {
+      notify.quiet('Sammlung komplett eingereiht', `Alle ${state.queued} Songs sind bei Deemix. Die Playlists füllen sich, sobald die Downloads fertig sind.`, { tags: ['tada'] });
+    }
+  } finally {
+    pumping = false;
+    await save();
+  }
+}
+
+// --- Oberfläche ----------------------------------------------------------------
+
+async function disk() {
+  try {
+    const s = await fs.statfs(config.musicDir);
+    return { free: s.bavail * s.bsize, total: s.blocks * s.bsize };
+  } catch {
+    return null;
+  }
+}
+
+export async function status() {
+  const syncs = new Map(sync.status().map((s) => [s.id, s]));
+  const cats = CATEGORIES.map(({ id, group, name }) => {
+    const c = state.cats[id];
+    const r = syncs.get(importId(id))?.result;
+    return {
+      id,
+      group,
+      name,
+      target: state.targets[id] ?? 0,
+      status: c?.status ?? null,
+      count: c?.count ?? null,
+      inLibrary: r?.inLibrary ?? 0,
+      error: c?.error ?? null,
+      sources: c?.sources ?? [],
+    };
+  });
+  const failed = downloads.list().filter((j) => j.reason?.startsWith('Sammlung') && j.status === 'failed').length;
+  return {
+    categories: cats,
+    queue: state.queue.length,
+    queuedTotal: state.queued,
+    failed,
+    dailyLimit: state.dailyLimit,
+    today: state.today,
+    paused: state.paused,
+    notice: state.notice,
+    collecting,
+    disk: await disk(),
+    mbPerSong: MB_PER_SONG,
+  };
+}
+
+/** targets: {catId: Anzahl} (0 = Kategorie entfernen), dailyLimit, paused */
+export async function update({ targets, dailyLimit, paused } = {}) {
+  if (dailyLimit !== undefined) {
+    const n = Number(dailyLimit);
+    if (!Number.isInteger(n) || n < 50 || n > 5000) throw new HttpError(400, 'Tageslimit: 50 bis 5000');
+    state.dailyLimit = n;
+  }
+  if (paused !== undefined) state.paused = Boolean(paused);
+  if (targets) {
+    const before = { ...state.targets };
+    for (const [catId, raw] of Object.entries(targets)) {
+      if (!byId.has(catId)) throw new HttpError(400, `Unbekannte Kategorie ${catId}`);
+      const n = Number(raw);
+      if (!Number.isInteger(n) || n < 0 || n > 3000) throw new HttpError(400, 'Anzahl: 0 bis 3000');
+      if (n === 0) {
+        // Kategorie raus: Warteschlange leeren, geladene Songs und Jellyfin-Playlist bleiben
+        delete state.targets[catId];
+        delete state.cats[catId];
+        state.queue = state.queue.filter((q) => q.cat !== catId);
+        await sync.setCollection(importId(catId), false);
+      } else {
+        state.targets[catId] = n;
+      }
+    }
+    // Wie viel Platz wird gebraucht? Grob: Warteschlange + noch nicht zusammengestellte Kategorien
+    const d = await disk();
+    const fresh = Object.entries(state.targets)
+      .filter(([id, n]) => state.cats[id]?.status !== 'ready' || state.cats[id]?.target !== n)
+      .reduce((sum, [, n]) => sum + n, 0);
+    const need = (state.queue.length + fresh) * MB_PER_SONG * 1024 * 1024;
+    if (d && need > d.free * 0.9) {
+      state.targets = before;
+      throw new HttpError(409, `Zu wenig Speicher: gebraucht ~${Math.round(need / 1e9)} GB, frei ${Math.round(d.free / 1e9)} GB`);
+    }
+  }
+  await save();
+  if (targets) collectMissing().catch((err) => log('sammlung', err.message));
+  if (paused === false) pump().catch(() => {});
+  return status();
+}

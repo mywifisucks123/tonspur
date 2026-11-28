@@ -79,7 +79,10 @@ export function enqueue({ type, id, reason = 'manual', force = false, meta }) {
 
 async function createJob(key, type, id, reason, force, opts) {
   // opts.upgrade: Qualitäts-Upgrade – nur Deezer in mind. MP3 320, kein YouTube-Rückfall
+  // opts.noFallback / opts.minBitrate: dasselbe einzeln (z. B. für die Sammlung)
   const upgrade = Boolean(opts?.upgrade);
+  const noFallback = upgrade || Boolean(opts?.noFallback);
+  const minBitrate = opts?.minBitrate ?? (upgrade ? 3 : 0);
   const meta = type === 'track' ? await deezer.track(id) : await deezer.album(id);
   const job = {
     key,
@@ -94,6 +97,7 @@ async function createJob(key, type, id, reason, force, opts) {
     uuids: [],
     error: null,
     upgrade,
+    noFallback,
     createdAt: Date.now(),
     updatedAt: Date.now(),
   };
@@ -109,13 +113,13 @@ async function createJob(key, type, id, reason, force, opts) {
   }
 
   try {
-    const uuids = await deemix.addToQueue(type, id, { minBitrate: upgrade ? 3 : 0 });
+    const uuids = await deemix.addToQueue(type, id, { minBitrate });
     update(job, { uuids });
     log('downloads', `${type} ${meta.artist} – ${meta.title} (${reason}) → Deemix`);
     startPolling();
   } catch (err) {
     log('downloads', `Fehler bei ${key}: ${err.message}`);
-    if (type === 'track' && !upgrade) youtubeFallback(job, meta, err.message);
+    if (type === 'track' && !noFallback) youtubeFallback(job, meta, err.message);
     else finish(job, 'failed', err.message);
   }
   return job;
@@ -244,7 +248,7 @@ async function poll() {
     const failed = states.every((s) => s.status === 'failed');
     const done = states.every((s) => ['completed', 'withErrors', 'failed'].includes(s.status));
     if (failed) {
-      if (job.type === 'track' && !job.upgrade) {
+      if (job.type === 'track' && !job.noFallback && !job.upgrade) {
         update(job, { engine: 'yt' }); // sofort, damit die nächste Abfrage ihn nicht noch mal erwischt
         deezer
           .track(job.id)

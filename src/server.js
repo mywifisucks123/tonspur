@@ -2,6 +2,7 @@ import express from 'express';
 import path from 'node:path';
 import { config } from './config.js';
 import * as cleanup from './cleanup.js';
+import * as collection from './collection.js';
 import * as deemix from './deemix.js';
 import * as deezer from './deezer.js';
 import * as downloads from './downloads.js';
@@ -135,6 +136,8 @@ api.get('/cleanup', async (_req, res) => res.json(await cleanup.status()));
 api.post('/cleanup/run', async (_req, res) => res.json(await cleanup.run({ manual: true })));
 api.get('/upgrade', async (_req, res) => res.json(await upgrade.status()));
 api.post('/upgrade', async (_req, res) => res.json(await upgrade.start()));
+api.get('/collection', async (_req, res) => res.json(await collection.status()));
+api.post('/collection', async (req, res) => res.json(await collection.update(req.body ?? {})));
 api.get('/lyrics', (_req, res) => res.json(lyrics.status()));
 api.post('/lyrics/run', (req, res) => res.json(lyrics.start({ retryNone: Boolean(req.body?.retryNone) })));
 api.post('/upgrade/reset', async (_req, res) => {
@@ -338,7 +341,7 @@ app.use((req, res, next) => {
 
 await settings.init();
 await Promise.all([favorites.init(), downloads.init(), resolver.init(), soundcloud.init(), imports.init(), spotify.init()]);
-await Promise.all([sync.init(), cleanup.init(), upgrade.init(), lyrics.init()]);
+await Promise.all([sync.init(), cleanup.init(), upgrade.init(), lyrics.init(), collection.init()]);
 
 app.listen(config.port, config.host, async () => {
   log('server', `läuft auf http://${config.host}:${config.port}`);

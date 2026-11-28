@@ -80,6 +80,12 @@ Seit Februar 2026 gilt für selbst angelegte Spotify-Apps: Der Besitzer braucht 
 
 Läuft Premium aus, meldet Tonspur das (Status + Push) und lässt die Playlists auf dem letzten Stand – sie schrumpfen nicht auf 100 Titel. Mit Premium wieder an geht es automatisch weiter.
 
+## Sammlung: Bibliothek in großen Mengen aufbauen (Bibliothek → Sammlung)
+
+Jahrzehnte (60er bis 2020er) und Genres auswählen, je Kategorie 100 bis 2.000 Songs. Tonspur sucht bei Deezer passende Playlists (Redaktions-Playlists bevorzugt) und nimmt die Songs, die dort am häufigsten vorkommen, danach nach Deezer-Beliebtheit. Songs in mehreren Kategorien werden nur einmal geladen. Jede Kategorie wird eine Jellyfin-Playlist „<Name> (Sammlung)“.
+
+Geladen wird nur über Deemix in MP3 320 (kein YouTube-Rückfall), höchstens 20 gleichzeitig und bis zum Tageslimit (Standard 1.000). Lädt Deemix nur noch 128 (Premium abgelaufen), wartet die Sammlung. Vor dem Start prüft Tonspur den freien Speicher (~9 MB pro Song).
+
 ## Aufräumen, Qualität, Push (Bibliothek → Status)
 
 - **Aufräumen** (Standard aus): löscht Songs, die über einen Spotify-Sync kamen und seit X Tagen (Standard 30) in keiner Jellyfin-Playlist mehr stehen. Geschützt: Favoriten in Finamp/Jellyfin oder Tonspur (Song oder Album), Songs in irgendeiner Playlist (auch selbst angelegten), in der Frist gehörte Songs, alles ohne Sync-Herkunft. Vorschau zeigt vorher, was weg würde. Läuft einmal täglich.
@@ -207,6 +213,7 @@ tonspur/
 │   ├── upgrade.js      Songs unter 320 kbps von Deezer neu laden
 │   ├── notify.js       Push über ntfy
 │   ├── lyrics.js       Songtexte von LRCLIB als .lrc neben die Dateien
+│   ├── collection.js   Sammlung: Jahrzehnte/Genres in großen Mengen laden
 │   ├── settings.js     in der App geänderte Einstellungen
 │   ├── media.js        ffmpeg, schneller Download, Tags/Cover, Zwischenspeicher
 │   ├── favorites.js    Favoriten als JSON
@@ -242,6 +249,7 @@ tonspur/
 | GET/POST | `/api/upgrade`, `/api/upgrade/reset` | Qualitäts-Upgrade |
 | POST | `/api/notify/test` | Test-Push |
 | GET/POST | `/api/lyrics`, `/api/lyrics/run` `{retryNone}` | Songtexte: Stand / jetzt suchen |
+| GET/POST | `/api/collection` `{targets, dailyLimit, paused}` | Sammlung: Stand / Kategorien und Tageslimit setzen |
 | GET/DELETE | `/api/downloads` | Download-Status / erledigte ausblenden |
 | GET/POST/DELETE | `/api/favorites` | Favoriten |
 | GET | `/api/library/albums`, `/api/jf/album/:id` | Jellyfin-Bibliothek |
