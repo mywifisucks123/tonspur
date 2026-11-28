@@ -84,6 +84,16 @@ api.post('/sync/:id/run', async (req, res) => {
   await sync.refresh(req.params.id);
   res.json(sync.get(req.params.id));
 });
+// Deezer-/SoundCloud-Playlist synchronisieren
+api.post('/sync-source', async (req, res) => {
+  const { source, id, mode } = req.body ?? {};
+  if (!id) throw new HttpError(400, 'id fehlt');
+  if (mode !== undefined && !['mirror', 'keep'].includes(mode)) throw new HttpError(400, 'mode muss mirror oder keep sein');
+  res.json(await sync.addSource(source, String(id), mode));
+});
+// Früher nur als Songs geladene Playlists, die man jetzt als Playlist anlegen kann
+api.get('/sync-suggestions', async (req, res) => res.json(await sync.suggestions({ fresh: req.query.fresh === '1' })));
+
 // Spotify-Link direkt synchronisieren (Lieblingssongs, eigene Playlists) – läuft im Hintergrund
 api.post('/sync-link', async (req, res) => {
   const { url, mode } = req.body ?? {};
@@ -236,10 +246,15 @@ api.post('/download', async (req, res) => {
   if (type === 'playlist') {
     // Playlist = jeder Titel einzeln, damit Künstler-/Album-Ordner sauber bleiben
     const source = req.body?.source ?? 'dz';
-    const p =
-      source === 'sc' ? await soundcloud.playlist(String(id)) : source === 'sp' ? imports.get(String(id)) : await deezer.playlist(String(id));
-    downloads.enqueueMany(p.tracks.map((t) => t.id), `Playlist ${p.title}`, source === 'sc' ? 'sc' : 'track');
-    return res.status(202).json({ ok: true, count: p.tracks.length });
+    // Playlist laden = als Jellyfin-Playlist synchronisieren (lädt die Songs dabei mit)
+    if (source === 'sp') {
+      const p = imports.get(String(id));
+      await sync.setEnabled(p.id, true);
+      return res.status(202).json({ ok: true, count: p.tracks.length, sync: p.id });
+    }
+    const p = source === 'sc' ? await soundcloud.playlist(String(id)) : await deezer.playlist(String(id));
+    const s = await sync.addSource(source === 'sc' ? 'sc' : 'dz', String(id));
+    return res.status(202).json({ ok: true, count: p.tracks.length, sync: s.id });
   }
   const job = await downloads.enqueue({ type, id: String(id), reason, force: Boolean(force) });
   res.status(202).json(job);

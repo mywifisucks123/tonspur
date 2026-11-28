@@ -75,6 +75,8 @@ export const api = {
   runLyrics: (retryNone) => request('/lyrics/run', { method: 'POST', body: { retryNone } }),
   collection: () => request('/collection'),
   setCollection: (body) => request('/collection', { method: 'POST', body }),
+  syncSource: (source, id, mode) => request('/sync-source', { method: 'POST', body: { source, id, mode } }),
+  syncSuggestions: () => request('/sync-suggestions'),
   runSync: (id) => request(`/sync/${encodeURIComponent(id)}/run`, { method: 'POST' }),
   health: () => request('/health'),
 };

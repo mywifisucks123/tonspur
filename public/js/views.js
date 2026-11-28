@@ -427,7 +427,10 @@ export async function playlistView(id, source = 'dz') {
   api.prefetch(p.tracks.slice(0, source === 'sc' ? 3 : 30));
 
   const missing = p.missing ?? [];
-  const syncState = source === 'sp' ? await api.syncStatus(p.id).catch(() => ({ enabled: false })) : null;
+  // Jede Playlist (Spotify, Deezer, SoundCloud) kann als Jellyfin-Playlist mitlaufen
+  const syncId = source === 'sp' ? p.id : `${source}-playlist-${p.id}`;
+  const origin = SOURCE_NAME[source] ?? 'Original';
+  const syncState = await api.syncStatus(syncId).catch(() => ({ enabled: false }));
   const syncBox = syncState
     ? html`<div class="sync-box ${syncState.enabled ? 'on' : ''}">
         <div class="sync-head">
@@ -435,20 +438,20 @@ export async function playlistView(id, source = 'dz') {
             <div class="sync-title">Jellyfin-Playlist</div>
             <div class="sync-sub">${esc(syncText(syncState))}</div>
           </div>
-          <button class="btn small" data-sync-toggle="${esc(p.id)}" data-on="${syncState.enabled ? '1' : ''}">${syncState.enabled ? 'Sync beenden' : 'Synchronisieren'}</button>
+          <button class="btn small" data-sync-toggle="${esc(syncId)}" data-source="${source}" data-src-id="${esc(p.id)}" data-on="${syncState.enabled ? '1' : ''}">${syncState.enabled ? 'Sync beenden' : 'Synchronisieren'}</button>
         </div>
         ${
           syncState.enabled
             ? `<div class="sync-mode segmented">
-                <button class="${syncState.mode !== 'keep' ? 'on' : ''}" data-sync-mode="mirror" data-id="${esc(p.id)}">Wie bei Spotify</button>
-                <button class="${syncState.mode === 'keep' ? 'on' : ''}" data-sync-mode="keep" data-id="${esc(p.id)}">Songs behalten</button>
+                <button class="${syncState.mode !== 'keep' ? 'on' : ''}" data-sync-mode="mirror" data-id="${esc(syncId)}">Wie bei ${origin}</button>
+                <button class="${syncState.mode === 'keep' ? 'on' : ''}" data-sync-mode="keep" data-id="${esc(syncId)}">Songs behalten</button>
               </div>
               <div class="sync-hint">${
                 syncState.mode === 'keep'
-                  ? 'Neue Songs kommen dazu, bei Spotify entfernte bleiben in Jellyfin (hinten angehängt).'
-                  : 'Exakte Kopie: bei Spotify entfernte Songs fliegen auch in Jellyfin raus. Gut für Charts.'
+                  ? `Neue Songs kommen dazu, bei ${origin} entfernte bleiben in Jellyfin (hinten angehängt).`
+                  : `Exakte Kopie: bei ${origin} entfernte Songs fliegen auch in Jellyfin raus. Gut für Charts.`
               }</div>
-              <button class="btn small sync-run" data-sync-run="${esc(p.id)}">Jetzt abgleichen</button>`
+              <button class="btn small sync-run" data-sync-run="${esc(syncId)}">Jetzt abgleichen</button>`
             : ''
         }
       </div>`
@@ -481,7 +484,7 @@ export async function playlistView(id, source = 'dz') {
         <button class="btn" data-play-list="${listId}">${icons.play} Abspielen</button>
         <button class="btn" data-shuffle-list="${listId}">${icons.shuffle} Zufall</button>
         ${source === 'sp' ? '' : favButton('playlist', { ...p, tracks: undefined }, 'btn fav')}
-        <button class="btn fav" data-download-playlist="${esc(p.id)}" data-source="${source}" data-count="${p.tracks.length}" aria-label="Playlist laden">${icons.download}</button>
+        ${syncState.enabled ? '' : `<button class="btn fav" data-download-playlist="${esc(p.id)}" data-source="${source}" data-count="${p.tracks.length}" aria-label="Playlist laden">${icons.download}</button>`}
       </div>
       ${syncBox}
       <div class="list">${trackRows(p.tracks)}</div>
@@ -618,7 +621,12 @@ export function libraryView(initialTab, message) {
         const [imported, synced] = await Promise.all([api.imports().catch(() => []), api.syncStatus().catch(() => [])]);
         if (current !== tab) return;
         const on = new Set(synced.filter((x) => x.enabled).map((x) => x.id));
-        renderPlaylists(imported.map((p) => (on.has(p.id) ? { ...p, owner: [p.owner, 'Jellyfin-Sync'].filter(Boolean).join(' · ') } : p)));
+        // Gesyncte Deezer-/SoundCloud-Playlists stehen nicht in den Importen
+        const other = synced
+          .filter((x) => x.enabled && (x.source === 'dz' || x.source === 'sc'))
+          .map((x) => ({ id: x.srcId, source: x.source, title: x.title ?? 'Playlist', coverSmall: x.cover, owner: 'Jellyfin-Sync', trackCount: x.result?.current }));
+        renderPlaylists([...other, ...imported.map((p) => (on.has(p.id) ? { ...p, owner: [p.owner, 'Jellyfin-Sync'].filter(Boolean).join(' · ') } : p))]);
+        renderSuggestions().catch(() => {});
       }
       else if (tab === 'spotify') await renderSpotify();
       else if (tab === 'collection') {
@@ -667,6 +675,27 @@ export function libraryView(initialTab, message) {
     body.innerHTML = favs.albums.length
       ? `<div class="grid" style="margin-top:12px">${favs.albums.map(albumCard).join('')}</div>`
       : emptyState('Noch keine Alben', 'Tippe auf das Herz bei einem Album, um es komplett in die Bibliothek zu laden.');
+  }
+
+  // Früher nur als Songs geladene Playlists nachträglich als Jellyfin-Playlist anlegen
+  async function renderSuggestions() {
+    const list = await api.syncSuggestions();
+    if (tab !== 'playlists' || !list.length) return;
+    const box = document.createElement('div');
+    box.className = 'panel';
+    box.innerHTML = html`<div class="panel-head"><div><div class="panel-title">Schon geladen – als Playlist anlegen?</div>
+        <div class="panel-sub">Diese Playlists hast du früher nur als Songs geladen. Angelegt erscheinen sie in Jellyfin und Finamp und bleiben aktuell.</div></div>
+        ${list.length > 1 ? '<button class="btn small" data-sugg-all>Alle anlegen</button>' : ''}</div>
+      <div class="sp-list">${list
+        .map(
+          (p) => html`<div class="sp-row" style="padding-left:0;padding-right:0">
+            ${p.cover ? `<img src="${esc(p.cover)}" alt="" loading="lazy">` : `<div class="sp-ph">${icons.heart}</div>`}
+            <div class="sp-meta"><div class="sp-title">${esc(p.title)}</div><div class="sp-sub">${esc([SOURCE_NAME[p.source], p.count ? `${p.count} Titel` : null].filter(Boolean).join(' · '))}</div></div>
+            <button class="btn small" data-sugg="${esc(p.source)}:${esc(p.id)}">Anlegen</button>
+          </div>`,
+        )
+        .join('')}</div>`;
+    body.prepend(box);
   }
 
   function renderPlaylists(imported) {
@@ -983,6 +1012,21 @@ export function libraryView(initialTab, message) {
       act(el, () => api.startUpgrade(), (r) => `${r.started} Songs werden gesucht und in 320 neu geladen – Fortschritt unter Downloads`);
     } else if ((el = t.closest('[data-upgrade-reset]'))) {
       act(el, () => api.resetUpgrade(), 'Zurückgesetzt');
+    } else if ((el = t.closest('[data-sugg]')) || (el = t.closest('[data-sugg-all]'))) {
+      const items = el.dataset.sugg ? [el.dataset.sugg] : [...body.querySelectorAll('[data-sugg]')].map((b) => b.dataset.sugg);
+      act(
+        el,
+        async () => {
+          for (const it of items) {
+            const [source, ...rest] = it.split(':');
+            const id = rest.join(':');
+            if (source === 'sp') await api.setSync(id, true);
+            else await api.syncSource(source, id);
+          }
+          return items.length;
+        },
+        (n) => `${n === 1 ? 'Playlist wird' : `${n} Playlists werden`} in Jellyfin angelegt`,
+      );
     } else if ((el = t.closest('[data-col-apply]'))) {
       const st = body.collectionState;
       const targets = {};

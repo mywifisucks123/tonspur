@@ -80,6 +80,10 @@ Seit Februar 2026 gilt für selbst angelegte Spotify-Apps: Der Besitzer braucht 
 
 Läuft Premium aus, meldet Tonspur das (Status + Push) und lässt die Playlists auf dem letzten Stand – sie schrumpfen nicht auf 100 Titel. Mit Premium wieder an geht es automatisch weiter.
 
+## Deezer- und SoundCloud-Playlists als Jellyfin-Playlists
+
+Wie bei Spotify: Auf der Playlist-Seite „Synchronisieren“ (oder der Download-Knopf) legt die Playlist in Jellyfin an, lädt die Songs und hält sie aktuell – wahlweise „Wie bei Deezer/SoundCloud“ oder „Songs behalten“. Früher nur als Songs geladene Playlists schlägt Bibliothek → Playlists zum nachträglichen Anlegen vor (erkannt über die Download-Historie, mind. 80 % Übereinstimmung).
+
 ## Sammlung: Bibliothek in großen Mengen aufbauen (Bibliothek → Sammlung)
 
 Jahrzehnte (60er bis 2020er) und Genres auswählen, je Kategorie 100 bis 2.000 Songs. Tonspur sucht bei Deezer passende Playlists (Redaktions-Playlists bevorzugt) und nimmt die Songs, die dort am häufigsten vorkommen, danach nach Deezer-Beliebtheit. Songs in mehreren Kategorien werden nur einmal geladen. Jede Kategorie wird eine Jellyfin-Playlist „<Name> (Sammlung)“.
@@ -242,6 +246,8 @@ tonspur/
 | GET/POST | `/api/sync`, `/api/sync/:id` `{enabled}` | Spotify → Jellyfin-Sync ein/aus, Status |
 | POST | `/api/sync/:id/run` | sofort abgleichen |
 | POST | `/api/sync-link` `{url, mode}` | Spotify-Link direkt synchronisieren (auch Lieblingssongs) |
+| POST | `/api/sync-source` `{source, id, mode}` | Deezer-/SoundCloud-Playlist synchronisieren |
+| GET | `/api/sync-suggestions` | früher geladene Playlists, die man als Playlist anlegen kann |
 | GET | `/api/spotify/account`, `/api/spotify/playlists` | Spotify-Verbindung, eigene Playlists |
 | GET | `/api/spotify/login?redirect=`, `/api/spotify/callback` | Spotify verbinden (OAuth) |
 | GET/POST | `/api/settings` | Aufräumen, ntfy |

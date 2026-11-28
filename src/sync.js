@@ -11,12 +11,14 @@
 import path from 'node:path';
 import { config } from './config.js';
 import * as cleanup from './cleanup.js';
+import * as deezer from './deezer.js';
 import * as downloads from './downloads.js';
 import * as imports from './imports.js';
 import * as jellyfin from './jellyfin.js';
 import * as notify from './notify.js';
+import * as soundcloud from './soundcloud.js';
 import * as spotify from './spotify.js';
-import { HttpError, debounce, log, readJson, writeJson } from './util.js';
+import { HttpError, debounce, log, norm, readJson, writeJson } from './util.js';
 
 const FILE = path.join(config.dataDir, 'sync.json');
 /** @type {Record<string, {enabled: boolean, mode?: 'mirror'|'keep', history?: object[], jellyfinId?: string, lastRefresh?: number, lastBuild?: number, result?: object, error?: string|null}>} */
@@ -51,11 +53,14 @@ export async function init() {
 export function status() {
   return Object.entries(state).map(([id, s]) => {
     let title = null;
+    let cover = null;
     try {
-      title = imports.get(id).title;
+      const imp = imports.get(id);
+      title = imp.title;
+      cover = imp.coverSmall ?? imp.cover ?? null;
     } catch {}
     const { history, lastIds, lastNames, settled, ...rest } = s;
-    return { id, title, mode: 'mirror', ...rest, kept: history?.length ?? 0 };
+    return { id, title, cover, mode: 'mirror', ...rest, kept: history?.length ?? 0 };
   });
 }
 
@@ -81,6 +86,102 @@ export async function setMode(id, mode) {
   await save();
   if (state[id].enabled) await build(id).catch((err) => log('sync', `${id}: ${err.message}`));
   return get(id);
+}
+
+// --- Deezer- und SoundCloud-Playlists ------------------------------------------
+
+export const sourceImportId = (source, srcId) => `${source}-playlist-${srcId}`;
+
+/** Aktuellen Stand einer Deezer-/SoundCloud-Playlist als Import (gleiche Form wie bei Spotify). */
+async function fetchSource(source, srcId) {
+  const p = source === 'sc' ? await soundcloud.playlist(srcId) : await deezer.playlist(srcId);
+  return {
+    id: sourceImportId(source, srcId),
+    source,
+    kind: 'playlist',
+    link: source === 'sc' ? null : `https://www.deezer.com/playlist/${srcId}`,
+    title: p.title,
+    owner: p.owner ?? '',
+    cover: p.cover,
+    coverSmall: p.coverSmall ?? p.cover,
+    trackCount: p.tracks.length,
+    tracks: p.tracks.map((t, i) => ({ ...t, preview: null, position: i })),
+    missing: [],
+    missingTracks: [],
+    complete: true,
+    importedAt: Date.now(),
+  };
+}
+
+/** Deezer- oder SoundCloud-Playlist als Jellyfin-Playlist synchronisieren. Läuft im Hintergrund. */
+export async function addSource(source, srcId, mode) {
+  if (!['dz', 'sc'].includes(source)) throw new HttpError(400, 'source muss dz oder sc sein');
+  const id = sourceImportId(source, String(srcId));
+  const s = state[id] ?? {};
+  state[id] = { ...s, mode: mode ?? s.mode ?? 'mirror', enabled: true, source, srcId: String(srcId) };
+  suggestCache = null;
+  if (state[id].mode === 'mirror') delete state[id].history;
+  await save();
+  refresh(id).catch(() => {});
+  return { id, ...get(id) };
+}
+
+/**
+ * Früher nur als Songs geladene Playlists wiederfinden: Downloads mit Grund "Playlist <Titel>"
+ * gruppieren, bei Deezer/SoundCloud nach dem Titel suchen und nur Treffer nehmen, deren
+ * Songs zu mind. 80 % mit den geladenen übereinstimmen.
+ */
+let suggestCache = null;
+export async function suggestions({ fresh = false } = {}) {
+  // Schon angelegte nie vorschlagen, auch nicht aus dem Zwischenspeicher
+  const active = (x) => state[x.source === 'sp' ? x.id : sourceImportId(x.source, x.id)]?.enabled;
+  if (!fresh && suggestCache && Date.now() - suggestCache.at < 5 * 60 * 1000) return suggestCache.list.filter((x) => !active(x));
+  const groups = new Map();
+  for (const j of downloads.list()) {
+    const m = /^Playlist (.+)$/.exec(j.reason ?? '');
+    if (!m) continue;
+    const type = j.type === 'sc' ? 'sc' : 'dz';
+    const key = `${type}|${m[1]}`;
+    if (!groups.has(key)) groups.set(key, { type, title: m[1], ids: new Set() });
+    groups.get(key).ids.add(String(j.id));
+  }
+  const synced = new Set();
+  for (const [id, s] of Object.entries(state)) {
+    if (!s.enabled) continue;
+    try {
+      synced.add(norm(imports.get(id).title));
+    } catch {}
+  }
+  const spImports = imports.list();
+  const out = [];
+  for (const g of [...groups.values()].slice(0, 30)) {
+    if (g.ids.size < 3 || synced.has(norm(g.title))) continue;
+    // Kam der Download von einer übernommenen Spotify-Playlist?
+    const sp = spImports.find((i) => norm(i.title) === norm(g.title));
+    if (sp) {
+      out.push({ source: 'sp', id: sp.id, title: sp.title, owner: sp.owner, count: sp.trackCount, cover: sp.coverSmall ?? sp.cover });
+      continue;
+    }
+    try {
+      const candidates = (g.type === 'sc' ? (await soundcloud.search(g.title)).playlists : await deezer.searchPlaylists(g.title, 10))
+        .filter((c) => norm(c.title) === norm(g.title))
+        .slice(0, 3);
+      for (const c of candidates) {
+        const p = g.type === 'sc' ? await soundcloud.playlist(c.id) : await deezer.playlist(c.id);
+        const ids = new Set(p.tracks.map((t) => String(t.id)));
+        let hit = 0;
+        for (const id of g.ids) if (ids.has(id)) hit++;
+        if (hit / g.ids.size >= 0.8) {
+          out.push({ source: g.type, id: String(c.id), title: p.title, owner: p.owner, count: p.tracks.length, cover: p.coverSmall ?? p.cover });
+          break;
+        }
+      }
+    } catch (err) {
+      log('sync', `Vorschlag "${g.title}": ${err.message}`);
+    }
+  }
+  suggestCache = { at: Date.now(), list: out };
+  return out.filter((x) => !active(x));
 }
 
 /** Sammlung (collection.js) als Jellyfin-Playlist führen. Inhalt liegt als Import vor. */
@@ -109,7 +210,9 @@ export async function addLink(link, mode) {
 
 export async function setEnabled(id, enabled) {
   const imp = imports.get(id); // wirft 404, wenn es den Import nicht gibt
-  state[id] = { mode: 'mirror', ...(state[id] ?? {}), enabled, link: imp.link };
+  state[id] = { mode: 'mirror', ...(state[id] ?? {}), enabled };
+  suggestCache = null;
+  if (imp.source === 'sp') state[id].link = imp.link;
   await save();
   if (enabled) refresh(id).catch(() => {});
   return get(id);
@@ -123,13 +226,16 @@ export async function refresh(id) {
   running.add(id);
   const s = state[id];
   try {
-    let link = s.link;
-    if (!link) link = imports.get(id).link;
     let prev = null;
     try {
       prev = imports.get(id);
     } catch {}
-    const fresh = await spotify.importLink(link);
+    let fresh;
+    if (s.source === 'dz' || s.source === 'sc') {
+      fresh = await fetchSource(s.source, s.srcId);
+    } else {
+      fresh = await spotify.importLink(s.link ?? prev?.link);
+    }
     // Ohne API (Premium abgelaufen) liefert Spotify nur die ersten ~100 Titel – eine größere
     // Playlist soll dadurch nicht schrumpfen
     const size = (p) => p.tracks.length + (p.missingTracks?.length ?? 0);
@@ -139,8 +245,8 @@ export async function refresh(id) {
     const playlist = await imports.save(fresh);
     s.lastRefresh = Date.now();
 
-    // Deezer-Titel über Deemix (mit YouTube-Rückfall), der Rest direkt über YouTube
-    downloads.enqueueMany(playlist.tracks.map((t) => t.id), `Sync ${playlist.title}`).catch(() => {});
+    // Deezer-Titel über Deemix (mit YouTube-Rückfall), SoundCloud über yt-dlp, der Rest direkt über YouTube
+    downloads.enqueueMany(playlist.tracks.map((t) => t.id), `Sync ${playlist.title}`, s.source === 'sc' ? 'sc' : 'track').catch(() => {});
     (async () => {
       for (const t of playlist.missingTracks ?? []) {
         await downloads

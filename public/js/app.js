@@ -186,7 +186,10 @@ document.addEventListener('click', (e) => {
     if (n > 30 && !confirm(`Alle ${n} Titel in die Bibliothek laden?`)) return;
     api
       .download('playlist', dlp.dataset.downloadPlaylist, 'manual', false, dlp.dataset.source)
-      .then(() => toast(`${n} Titel werden in die Bibliothek geladen`))
+      .then(() => {
+        toast(`Playlist wird in Jellyfin angelegt, ${n} Titel werden geladen`);
+        rerender();
+      })
       .catch((err) => toast(`Fehler: ${err.message}`));
     return;
   }
@@ -194,9 +197,9 @@ document.addEventListener('click', (e) => {
   const syncToggle = t.closest('[data-sync-toggle]');
   if (syncToggle) {
     const on = !syncToggle.dataset.on;
+    const { source, srcId } = syncToggle.dataset;
     syncToggle.disabled = true;
-    api
-      .setSync(syncToggle.dataset.syncToggle, on)
+    (on && (source === 'dz' || source === 'sc') ? api.syncSource(source, srcId) : api.setSync(syncToggle.dataset.syncToggle, on))
       .then(() => {
         toast(on ? 'Sync an – Titel werden geladen, die Playlist erscheint in Jellyfin' : 'Sync beendet – die Jellyfin-Playlist bleibt bestehen');
         rerender();
