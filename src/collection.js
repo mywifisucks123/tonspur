@@ -11,6 +11,7 @@ import * as deemix from './deemix.js';
 import * as deezer from './deezer.js';
 import * as downloads from './downloads.js';
 import * as imports from './imports.js';
+import * as jellyfin from './jellyfin.js';
 import * as notify from './notify.js';
 import { cleanTitle } from './spotify.js';
 import * as sync from './sync.js';
@@ -70,6 +71,8 @@ export async function init() {
   // Nach Neustart unterbrochene Zusammenstellung neu anstoßen
   if (Object.values(state.cats).some((c) => c.status === 'collecting')) collectMissing().catch(() => {});
   setInterval(() => pump().catch((err) => log('sammlung', err.message)), PUMP_MS);
+  // Alte Warteschlange (vor dem Reihum-Mischen) einmal neu ordnen
+  if (state.queue.length) setTimeout(() => rebuildQueue().catch((err) => log('sammlung', err.message)), 30 * 1000);
 }
 
 // --- Zusammenstellen ----------------------------------------------------------
@@ -143,9 +146,6 @@ async function collectMissing() {
           complete: true,
           importedAt: Date.now(),
         });
-        // In die Warteschlange, ohne Songs, die schon drin sind
-        const queued = new Set(state.queue.map((q) => q.id));
-        for (const t of tracks) if (!queued.has(t.id)) state.queue.push({ id: t.id, cat: catId });
         state.cats[catId] = { status: 'ready', target, count: tracks.length, sources, at: Date.now() };
         log('sammlung', `${cat.name}: ${tracks.length} Songs aus ${sources.length} Playlists`);
         await sync.setCollection(importId(catId), true);
@@ -155,10 +155,46 @@ async function collectMissing() {
       }
       await save();
     }
+    await rebuildQueue();
   } finally {
     collecting = false;
   }
   pump().catch(() => {});
+}
+
+/**
+ * Warteschlange aus allen Kategorien neu bilden: nur Songs, die noch fehlen und nicht schon
+ * bei Deemix liegen. Reihum gemischt (Platz 1 jeder Kategorie, dann Platz 2 …), damit alle
+ * Playlists gleichmäßig wachsen und die größten Hits zuerst kommen. Wird eine Kategorie
+ * verkleinert oder entfernt, fallen ihre überzähligen Songs so automatisch heraus.
+ */
+async function rebuildQueue() {
+  const index = await jellyfin.trackIndex({ maxAge: 60000 }).catch(() => null);
+  const lists = [];
+  for (const catId of Object.keys(state.targets)) {
+    if (state.cats[catId]?.status !== 'ready') continue;
+    try {
+      lists.push({ catId, tracks: imports.get(importId(catId)).tracks });
+    } catch {}
+  }
+  const seen = new Set();
+  const queue = [];
+  const longest = Math.max(0, ...lists.map((l) => l.tracks.length));
+  for (let i = 0; i < longest; i++) {
+    for (const { catId, tracks } of lists) {
+      const t = tracks[i];
+      if (!t || seen.has(t.id)) continue;
+      seen.add(t.id);
+      if (index?.find(t)) continue; // schon in der Bibliothek
+      const job = downloads.get(`track:${t.id}`);
+      if (job && job.status !== 'failed') continue; // läuft schon oder ist fertig
+      queue.push({ id: t.id, cat: catId });
+    }
+  }
+  const before = state.queue.length;
+  state.queue = queue;
+  log('sammlung', `Warteschlange neu: ${queue.length} Songs (vorher ${before})`);
+  await save();
 }
 
 // --- Laden ---------------------------------------------------------------------
@@ -182,6 +218,8 @@ async function pump() {
     while (room > 0 && state.queue.length) {
       const item = state.queue.shift();
       const cat = byId.get(item.cat);
+      const existing = downloads.get(`track:${item.id}`);
+      if (existing && existing.status !== 'failed') continue;
       try {
         const job = await downloads.enqueue({ type: 'track', id: item.id, reason: `Sammlung ${cat?.name ?? ''}`.trim(), meta: { noFallback: true, minBitrate: 3 } });
         // Nur frisch eingereihte zählen (nicht "schon da" oder schon früher geladen)
@@ -265,7 +303,6 @@ export async function update({ targets, dailyLimit, paused } = {}) {
         // Kategorie raus: Warteschlange leeren, geladene Songs und Jellyfin-Playlist bleiben
         delete state.targets[catId];
         delete state.cats[catId];
-        state.queue = state.queue.filter((q) => q.cat !== catId);
         await sync.setCollection(importId(catId), false);
       } else {
         state.targets[catId] = n;
