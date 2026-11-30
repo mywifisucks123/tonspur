@@ -84,6 +84,10 @@ Läuft Premium aus, meldet Tonspur das (Status + Push) und lässt die Playlists 
 
 Wie bei Spotify: Auf der Playlist-Seite „Synchronisieren“ (oder der Download-Knopf) legt die Playlist in Jellyfin an, lädt die Songs und hält sie aktuell – wahlweise „Wie bei Deezer/SoundCloud“ oder „Songs behalten“. Früher nur als Songs geladene Playlists schlägt Bibliothek → Playlists zum nachträglichen Anlegen vor (erkannt über die Download-Historie, mind. 80 % Übereinstimmung).
 
+## YouTube-Videos (Pinchflat)
+
+`homeserver.compose.yml` startet zusätzlich [Pinchflat](https://github.com/kieraneglin/pinchflat) (Port 8945): YouTube-Kanäle oder -Playlists abonnieren, neue Videos landen automatisch in `YOUTUBE_HOST_DIR` (Standard `./youtube`). Jellyfin sieht den Ordner unter `/media/youtube` (nur lesend) – als Bibliothek vom Typ „Serien“ anlegen, Medienprofil in Pinchflat mit der Vorlage für Mediacenter und NFO-Dateien. Einzelne Videos: eine eigene (nicht private) YouTube-Playlist „Später“ als Quelle abonnieren und Videos dort hinzufügen.
+
 ## Sammlung: Bibliothek in großen Mengen aufbauen (Bibliothek → Sammlung)
 
 Jahrzehnte (60er bis 2020er) und Genres auswählen, je Kategorie 100 bis 2.000 Songs. Tonspur sucht bei Deezer passende Playlists (Redaktions-Playlists bevorzugt) und nimmt die Songs, die dort am häufigsten vorkommen, danach nach Deezer-Beliebtheit. Songs in mehreren Kategorien werden nur einmal geladen. Jede Kategorie wird eine Jellyfin-Playlist „<Name> (Sammlung)“.

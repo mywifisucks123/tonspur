@@ -2,10 +2,12 @@
 #   Jellyfin  – Bibliothek und Server für Apps wie Finamp
 #   Deemix    – lädt Titel von Deezer in den Musikordner
 #   Tonspur   – Spotify-Sync, Suche, Downloads (Web-App optional)
+#   Pinchflat – lädt neue Videos von YouTube-Kanälen/-Playlists für Jellyfin
 #
 # Start:  docker compose -f homeserver.compose.yml up -d --build
 # Ordner: ./music (Musik), ./data (Tonspur), ./jellyfin, ./deemix (Einstellungen)
 # Anderer Musikordner: MUSIC_HOST_DIR=/pfad/zur/musik in die .env
+# YouTube-Videos:      YOUTUBE_HOST_DIR=/pfad/zu/videos in die .env (Standard ./youtube)
 
 services:
   jellyfin:
@@ -18,6 +20,7 @@ services:
       - ./jellyfin/config:/config
       - ./jellyfin/cache:/cache
       - ${MUSIC_HOST_DIR:-./music}:/media/music
+      - ${YOUTUBE_HOST_DIR:-./youtube}:/media/youtube:ro
     # Intel Quick Sync für Video-Umwandlung – nur einschalten, wenn /dev/dri existiert
     # devices:
     #   - /dev/dri:/dev/dri
@@ -55,3 +58,15 @@ services:
     depends_on:
       - jellyfin
       - deemix
+
+  pinchflat:
+    image: ghcr.io/kieraneglin/pinchflat:latest
+    container_name: pinchflat
+    restart: unless-stopped
+    ports:
+      - "8945:8945"
+    environment:
+      TZ: Europe/Berlin
+    volumes:
+      - ./pinchflat/config:/config
+      - ${YOUTUBE_HOST_DIR:-./youtube}:/downloads
