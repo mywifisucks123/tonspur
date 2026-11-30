@@ -52,9 +52,33 @@ export function userId() {
 
 const FIELDS = 'Fields=PrimaryImageAspectRatio,DateCreated,ProductionYear';
 
+// Tonspur arbeitet nur mit der Musikbibliothek (Ordner /media/music). Weitere Bibliotheken vom
+// Typ Musik – z. B. YouTube-Audio von Pinchflat – bleiben außen vor: keine Songtexte, kein
+// Qualitäts-Upgrade, nicht in der Suche. JELLYFIN_MUSIC_LIBRARY_ID legt sie fest.
+let library = null;
+export function musicLibrary() {
+  if (config.jellyfin.libraryId) return Promise.resolve(config.jellyfin.libraryId);
+  if (library && Date.now() - library.at < 10 * 60 * 1000) return library.promise;
+  const promise = jf('/Library/VirtualFolders')
+    .then((list) => {
+      const music = (list ?? []).filter((f) => f.CollectionType === 'music');
+      if (music.length <= 1) return music[0]?.ItemId ?? null;
+      const hit = music.find((f) => (f.Locations ?? []).some((l) => /[\\/]media[\\/]music[\\/]?$/.test(l)));
+      return hit?.ItemId ?? null;
+    })
+    .catch(() => null);
+  library = { at: Date.now(), promise };
+  return promise;
+}
+const scope = async () => {
+  const id = await musicLibrary();
+  return id ? `&ParentId=${encodeURIComponent(id)}` : '';
+};
+
 async function items(query) {
   const uid = await userId();
-  const res = await jf(`/Items?userId=${uid}&Recursive=true&${FIELDS}&${query}`);
+  const parent = /ParentId=/.test(query) ? '' : await scope();
+  const res = await jf(`/Items?userId=${uid}&Recursive=true&${FIELDS}&${query}${parent}`);
   return res?.Items ?? [];
 }
 
@@ -156,9 +180,10 @@ export async function trackIndex({ maxAge = 30000 } = {}) {
   if (indexCache && Date.now() - indexCache.at < maxAge) return indexCache;
   const uid = await userId();
   const byTitle = new Map();
+  const parent = await scope();
   for (let start = 0; ; start += 1000) {
     const res = await jf(
-      `/Items?userId=${uid}&Recursive=true&IncludeItemTypes=Audio&StartIndex=${start}&Limit=1000&EnableUserData=false&EnableImages=false`,
+      `/Items?userId=${uid}&Recursive=true&IncludeItemTypes=Audio&StartIndex=${start}&Limit=1000&EnableUserData=false&EnableImages=false${parent}`,
       { timeout: 60000 },
     );
     const list = res?.Items ?? [];
@@ -191,7 +216,7 @@ export function imageUrl(id, size) {
 }
 
 export async function refreshLibrary() {
-  const { libraryId } = config.jellyfin;
+  const libraryId = await musicLibrary();
   if (libraryId) {
     await jf(
       `/Items/${libraryId}/Refresh?Recursive=true&MetadataRefreshMode=Default&ImageRefreshMode=Default&ReplaceAllMetadata=false&ReplaceAllImages=false`,
@@ -300,10 +325,11 @@ export async function itemsByIds(ids) {
 
 export async function audioItems() {
   const uid = await userId();
+  const parent = await scope();
   const out = [];
   for (let start = 0; ; start += 500) {
     const res = await jf(
-      `/Items?userId=${uid}&Recursive=true&IncludeItemTypes=Audio&Fields=Path,MediaSources&SortBy=SortName&StartIndex=${start}&Limit=500`,
+      `/Items?userId=${uid}&Recursive=true&IncludeItemTypes=Audio&Fields=Path,MediaSources&SortBy=SortName&StartIndex=${start}&Limit=500${parent}`,
       { timeout: 60000 },
     );
     out.push(...(res?.Items ?? []));
