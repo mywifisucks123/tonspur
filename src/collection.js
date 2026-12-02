@@ -26,6 +26,7 @@ const D = 'Jahrzehnte';
 const G = 'Genres';
 const S = 'Stimmungen';
 const A = 'Aktivitäten';
+const I = 'International';
 export const CATEGORIES = [
   { id: '60s', group: D, name: '60er', queries: ['60er Hits', '60s Hits', 'Best of 60s', 'Sixties Classics'], match: /60|sixties|sechziger/i },
   { id: '70s', group: D, name: '70er', queries: ['70er Hits', '70s Hits', 'Best of 70s', 'Seventies Classics'], match: /70|seventies|siebziger/i },
@@ -68,14 +69,23 @@ export const CATEGORIES = [
     match: /candle|kerzen|date night|romantische?r? abend|romantic (dinner|evening|night|jazz)|kuschel|cuddl|slow dance|zu zweit|for two/i,
     exclude: /hits|charts|party|herzschmerz|heartbreak|breakup|sad|traurig|kinder|kids|schlager|workout/i,
   },
-  { id: 'sensual', group: S, name: 'Sinnlich', queries: ['Sensual', 'Bedroom R&B', 'Slow Jams', 'Sexy Songs'], match: /sensual|bedroom|slow jam|sexy|sinnlich/i },
+  { id: 'sensual', group: S, name: 'Sensual', v: 2, queries: ['Sensual', 'Bedroom R&B', 'Slow Jams', 'Sexy Songs'], match: /sensual|bedroom|slow jam|sexy|sinnlich/i },
   { id: 'party', group: S, name: 'Party', queries: ['Party Hits', 'Partymix', 'Party Classics', 'Pre-Party'], match: /party/i },
   { id: 'motivation', group: S, name: 'Motivation', queries: ['Motivation', 'Power Songs', 'Beast Mode', 'Pump Up'], match: /motivat|power|beast mode|pump.?up/i },
   { id: 'relax', group: S, name: 'Entspannen', queries: ['Entspannen', 'Chill Vibes', 'Relax', 'Calm'], match: /entspann|chill|relax|calm|ruhig/i },
   { id: 'sleep', group: S, name: 'Einschlafen', queries: ['Einschlafen', 'Sleep', 'Schlafmusik'], match: /einschlaf|schlaf|sleep/i },
 
   // Aktivitäten
-  { id: 'gym', group: A, name: 'Gym & Workout', queries: ['Workout', 'Gym Motivation', 'Fitness Hits', 'Gym'], match: /workout|gym|fitness|training/i },
+  // Nur Hartes fürs Training: Phonk, Hardcore, Heavy, Gym-Rap, Metal – kein Fitness-Pop
+  {
+    id: 'gym',
+    group: A,
+    name: 'Gym & Workout',
+    v: 2,
+    queries: ['Beast Mode', 'Gym Phonk', 'Hardcore Gym', 'Heavy Workout', 'Gym Rap', 'Metal Workout', 'Aggressive Workout'],
+    match: /beast|phonk|hardcore|heavy|gym rap|rap workout|metal|aggressive|hard training|gym hard|bodybuilding|lifting/i,
+    exclude: /pop|hits|charts|party|cardio|yoga|pilates|dance|feel.?good|happy|chill|zumba|aerobic/i,
+  },
   { id: 'running', group: A, name: 'Laufen', queries: ['Running', 'Laufen', 'Jogging', 'Running Hits'], match: /running|laufen|jogg|run\b/i },
   { id: 'roadtrip', group: A, name: 'Roadtrip', queries: ['Roadtrip', 'Road Trip', 'Autofahren', 'Driving Songs'], match: /road.?trip|autofahr|driving|\bdrive\b|autobahn/i },
   { id: 'hiking', group: A, name: 'Wandern & Outdoor', queries: ['Wandern', 'Hiking', 'Outdoor', 'Adventure'], match: /wander|hiking|hike|outdoor|adventure|abenteuer/i },
@@ -85,8 +95,49 @@ export const CATEGORIES = [
   { id: 'summer', group: A, name: 'Sommer & Strand', queries: ['Sommer Hits', 'Summer Hits', 'Beach Hits', 'Strand'], match: /sommer|summer|beach|strand/i },
   { id: 'acoustic', group: A, name: 'Akustik & Lagerfeuer', queries: ['Akustik', 'Acoustic Hits', 'Lagerfeuer', 'Unplugged'], match: /akusti|acoustic|lagerfeuer|campfire|unplugged/i },
   { id: 'afterwork', group: A, name: 'Feierabend & Wochenende', queries: ['Feierabend', 'Afterwork', 'Wochenende', 'Friday Feeling'], match: /feierabend|after.?work|wochenende|weekend|freitag|friday/i },
+
+  // International – "match" als Liste: alle Bedingungen müssen im Playlist-Titel stecken
+  {
+    id: 'arabic_classic',
+    group: I,
+    name: 'Arabisch – Klassiker',
+    queries: ['Arabic Classics', 'Tarab', 'Arabic Golden Oldies', 'Arabic Legends', 'طرب'],
+    match: [/arab|عرب|tarab|طرب/i, /classic|oldies|golden|legend|tarab|طرب|زمن|كلاسيك/i],
+  },
+  {
+    id: 'arabic_2000s',
+    group: I,
+    name: 'Arabisch – 2000er & 2010er',
+    queries: ['Arabic 2000s', 'Arabic Throwback', 'Arabic Hits 2010s', 'Arabic Nostalgia'],
+    match: [/arab|عرب/i, /2000|2010|00s|10s|throwback|nostalg/i],
+  },
+  {
+    id: 'arabic_new',
+    group: I,
+    name: 'Arabisch – Aktuell',
+    queries: ['Arabic Hits', 'Top Arabic', 'New Arabic', 'Arabic Pop', 'Arabic Rap', 'Khaleeji Hits'],
+    match: [/arab|عرب|khaleeji|خليج/i],
+    exclude: /classic|oldies|golden|legend|tarab|طرب|throwback|nostalg|2000|90s|80s|70s/i,
+  },
+  {
+    id: 'turkish_classic',
+    group: I,
+    name: 'Türkisch – Klassiker',
+    queries: ['Türkçe Klasikler', 'Turkish Classics', 'Nostalji Türkçe Pop', '90lar Türkçe Pop', 'Efsane Türkçe Şarkılar'],
+    match: [/türk|turk/i, /klasik|classic|nostalji|90lar|80ler|eski|efsane|sanat|legend/i],
+  },
+  {
+    id: 'turkish_new',
+    group: I,
+    name: 'Türkisch – Aktuell',
+    queries: ['Türkçe Pop Hits', 'Turkish Hits', 'Türkçe Hit', 'Türkçe Rap', 'Yeni Türkçe'],
+    match: [/türk|turk/i],
+    exclude: /klasik|classic|nostalji|90lar|80ler|eski|efsane|sanat|legend/i,
+  },
 ];
 const byId = new Map(CATEGORIES.map((c) => [c.id, c]));
+const titleFits = (cat, title) =>
+  [cat.match].flat().every((re) => re.test(title)) && !cat.exclude?.test(title);
 const importId = (catId) => `col-${catId}`;
 
 /**
@@ -124,7 +175,7 @@ async function collect(cat, target) {
   for (const q of cat.queries) {
     const list = await deezer.searchPlaylists(q, 25).catch(() => []);
     list.forEach((p, i) => {
-      if (!cat.match.test(p.title) || cat.exclude?.test(p.title) || p.nbTracks < 20) return;
+      if (!titleFits(cat, p.title) || p.nbTracks < 20) return;
       const score = (/deezer/i.test(p.owner) ? 1000 : 0) + (25 - i) * 4 + Math.min(p.nbTracks, 300) / 10;
       const prev = found.get(p.id);
       if (!prev || prev.score < score) found.set(p.id, { ...p, score });
@@ -364,3 +415,6 @@ export async function update({ targets, dailyLimit, paused } = {}) {
   if (paused === false) pump().catch(() => {});
   return status();
 }
+
+// Nur für Tests
+export const _test = { titleFits };

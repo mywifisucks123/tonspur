@@ -84,13 +84,17 @@ Läuft Premium aus, meldet Tonspur das (Status + Push) und lässt die Playlists 
 
 Wie bei Spotify: Auf der Playlist-Seite „Synchronisieren“ (oder der Download-Knopf) legt die Playlist in Jellyfin an, lädt die Songs und hält sie aktuell – wahlweise „Wie bei Deezer/SoundCloud“ oder „Songs behalten“. Früher nur als Songs geladene Playlists schlägt Bibliothek → Playlists zum nachträglichen Anlegen vor (erkannt über die Download-Historie, mind. 80 % Übereinstimmung).
 
+## Freigaben (Bibliothek → Freigaben)
+
+Pro Playlist festlegen, welche Jellyfin-Nutzer sie sehen: „Alle“ oder einzelne Nutzer (nur lesen). Dazu eine Voreinstellung für neu angelegte Playlists („alle“ oder „nur ich“). Braucht Jellyfin 10.9 oder neuer. Die Songs selbst sehen weiterhin alle Nutzer mit Zugriff auf die Musikbibliothek.
+
 ## YouTube-Videos (Pinchflat)
 
 `homeserver.compose.yml` startet zusätzlich [Pinchflat](https://github.com/kieraneglin/pinchflat) (Port 8945): YouTube-Kanäle oder -Playlists abonnieren, neue Videos landen automatisch in `YOUTUBE_HOST_DIR` (Standard `./youtube`). Jellyfin sieht den Ordner unter `/media/youtube` (nur lesend) – als Bibliothek vom Typ „Serien“ anlegen, Medienprofil in Pinchflat mit der Vorlage für Mediacenter und NFO-Dateien. Einzelne Videos: eine eigene (nicht private) YouTube-Playlist „Später“ als Quelle abonnieren und Videos dort hinzufügen.
 
 ## Sammlung: Bibliothek in großen Mengen aufbauen (Bibliothek → Sammlung)
 
-Jahrzehnte (60er bis 2020er), Genres, Stimmungen (Gute Laune, Traurig, Romantisch, Sinnlich, Party …) und Aktivitäten (Gym, Laufen, Roadtrip, Wandern, Fokus, Kochen …) auswählen, je Kategorie 100 bis 2.000 Songs. Tonspur sucht bei Deezer passende Playlists (Redaktions-Playlists bevorzugt) und nimmt die Songs, die dort am häufigsten vorkommen, danach nach Deezer-Beliebtheit. Songs in mehreren Kategorien werden nur einmal geladen. Jede Kategorie wird eine Jellyfin-Playlist „<Name> (Sammlung)“.
+Jahrzehnte (60er bis 2020er), Genres, International (Arabisch und Türkisch, Klassiker und Aktuelles), Stimmungen (Gute Laune, Traurig, Romantisch, Sinnlich, Party …) und Aktivitäten (Gym, Laufen, Roadtrip, Wandern, Fokus, Kochen …) auswählen, je Kategorie 100 bis 2.000 Songs. Tonspur sucht bei Deezer passende Playlists (Redaktions-Playlists bevorzugt) und nimmt die Songs, die dort am häufigsten vorkommen, danach nach Deezer-Beliebtheit. Songs in mehreren Kategorien werden nur einmal geladen. Jede Kategorie wird eine Jellyfin-Playlist „<Name> (Sammlung)“.
 
 Geladen wird nur über Deemix in MP3 320 (kein YouTube-Rückfall), höchstens 20 gleichzeitig und bis zum Tageslimit (Standard 1.000). Lädt Deemix nur noch 128 (Premium abgelaufen), wartet die Sammlung. Vor dem Start prüft Tonspur den freien Speicher (~9 MB pro Song).
 
@@ -252,6 +256,8 @@ tonspur/
 | POST | `/api/sync-link` `{url, mode}` | Spotify-Link direkt synchronisieren (auch Lieblingssongs) |
 | POST | `/api/sync-source` `{source, id, mode}` | Deezer-/SoundCloud-Playlist synchronisieren |
 | GET | `/api/sync-suggestions` | früher geladene Playlists, die man als Playlist anlegen kann |
+| GET | `/api/users` | Jellyfin-Nutzer (für Freigaben) |
+| POST | `/api/sync/:id/share` `{public, users}` | Freigabe einer Playlist setzen |
 | GET | `/api/spotify/account`, `/api/spotify/playlists` | Spotify-Verbindung, eigene Playlists |
 | GET | `/api/spotify/login?redirect=`, `/api/spotify/callback` | Spotify verbinden (OAuth) |
 | GET/POST | `/api/settings` | Aufräumen, ntfy |

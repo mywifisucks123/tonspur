@@ -77,6 +77,8 @@ export const api = {
   setCollection: (body) => request('/collection', { method: 'POST', body }),
   syncSource: (source, id, mode) => request('/sync-source', { method: 'POST', body: { source, id, mode } }),
   syncSuggestions: () => request('/sync-suggestions'),
+  users: () => request('/users'),
+  setShare: (id, share) => request(`/sync/${encodeURIComponent(id)}/share`, { method: 'POST', body: share }),
   runSync: (id) => request(`/sync/${encodeURIComponent(id)}/run`, { method: 'POST' }),
   health: () => request('/health'),
 };

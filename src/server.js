@@ -84,6 +84,10 @@ api.post('/sync/:id/run', async (req, res) => {
   await sync.refresh(req.params.id);
   res.json(sync.get(req.params.id));
 });
+// Freigaben: welche Jellyfin-Nutzer eine Playlist sehen
+api.get('/users', async (_req, res) => res.json(await jellyfin.users()));
+api.post('/sync/:id/share', async (req, res) => res.json(await sync.setShare(req.params.id, req.body ?? {})));
+
 // Deezer-/SoundCloud-Playlist synchronisieren
 api.post('/sync-source', async (req, res) => {
   const { source, id, mode } = req.body ?? {};

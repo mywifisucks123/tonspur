@@ -10,6 +10,8 @@ const defaults = () => ({
   cleanup: { enabled: false, days: Math.max(7, config.cleanup.days) },
   // Push aufs Handy über ntfy, z. B. https://ntfy.sh/tonspur-x7k2…
   ntfy: { url: config.ntfyUrl },
+  // Wer neue Playlists sieht: 'all' = alle Jellyfin-Nutzer, 'me' = nur du (freigeben dann einzeln)
+  sharing: { default: 'all' },
 });
 
 let data = defaults();
@@ -20,6 +22,7 @@ export async function init() {
   data = {
     cleanup: { ...d.cleanup, ...saved.cleanup },
     ntfy: { ...d.ntfy, ...saved.ntfy },
+    sharing: { ...d.sharing, ...saved.sharing },
   };
 }
 
@@ -34,6 +37,10 @@ export async function update(patch = {}) {
       if (!Number.isInteger(n) || n < 7 || n > 365) throw new HttpError(400, 'Tage: 7 bis 365');
       data.cleanup.days = n;
     }
+  }
+  if (patch.sharing) {
+    if (!['all', 'me'].includes(patch.sharing.default)) throw new HttpError(400, "sharing.default: 'all' oder 'me'");
+    data.sharing.default = patch.sharing.default;
   }
   if (patch.ntfy) {
     const url = String(patch.ntfy.url ?? '').trim();

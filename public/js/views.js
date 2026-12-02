@@ -582,6 +582,7 @@ const LIB_TABS = [
   ['playlists', 'Playlists'],
   ['spotify', 'Spotify'],
   ['collection', 'Sammlung'],
+  ['shares', 'Freigaben'],
   ['local', 'Mac Mini'],
   ['downloads', 'Downloads'],
   ['status', 'Status'],
@@ -629,6 +630,7 @@ export function libraryView(initialTab, message) {
         renderSuggestions().catch(() => {});
       }
       else if (tab === 'spotify') await renderSpotify();
+      else if (tab === 'shares') await renderShares();
       else if (tab === 'collection') {
         await renderCollection();
         timer = setInterval(() => refreshCollection().catch(() => {}), 5000);
@@ -818,6 +820,57 @@ export function libraryView(initialTab, message) {
       <p class="footnote">„Synchronisieren“ legt die Playlist in Jellyfin an und lädt alle Songs. Ob alte Songs drin bleiben, stellst du auf der Playlist-Seite ein. Große Listen (Lieblingssongs) brauchen beim ersten Mal etwas.</p>`;
   }
 
+  // --- Freigaben: wer sieht welche Playlist in Jellyfin -------------------------
+  const KIND = [
+    ['col-', 'Sammlung'],
+    ['sp-', 'Spotify'],
+    ['dz-', 'Deezer'],
+    ['sc-', 'SoundCloud'],
+  ];
+  const kindOf = (id) => (KIND.find(([p]) => id.startsWith(p)) ?? [null, 'Andere'])[1];
+
+  async function renderShares() {
+    body.innerHTML = skeleton(4);
+    const [users, synced, st] = await Promise.all([api.users(), api.syncStatus(), api.settings()]);
+    if (tab !== 'shares') return;
+    const list = synced.filter((s) => s.enabled && s.jellyfinId).sort((a, b) => (a.title ?? '').localeCompare(b.title ?? '', 'de'));
+    const chips = (s) => {
+      const pub = s.share?.public !== false;
+      const on = new Set(s.share?.users ?? []);
+      return html`<div class="share-chips">
+        <button class="chip ${pub ? 'on' : ''}" data-share-all="${esc(s.id)}">Alle</button>
+        ${users.map((u) => `<button class="chip ${pub ? 'implied' : on.has(u.id) ? 'on' : ''}" data-share-user="${esc(u.id)}" data-id="${esc(s.id)}">${esc(u.name)}</button>`).join('')}
+      </div>`;
+    };
+    const groups = [...new Set(list.map((s) => kindOf(s.id)))];
+    body.innerHTML = html`<div class="panel">
+        <div class="panel-title">Wer sieht welche Playlist?</div>
+        <div class="panel-sub">Gilt für die Playlists in Jellyfin und Finamp. Du selbst siehst immer alle. Die Songs in der Bibliothek sehen alle Nutzer mit Zugriff auf „Musik“ – hier geht es nur um die Playlists.</div>
+        <div class="row-inline">Neue Playlists sehen
+          <select data-share-default><option value="all" ${st.sharing?.default !== 'me' ? 'selected' : ''}>alle</option><option value="me" ${st.sharing?.default === 'me' ? 'selected' : ''}>nur ich</option></select></div>
+        ${users.length ? '' : '<p class="warn">In Jellyfin gibt es außer dir noch keine Nutzer.</p>'}
+      </div>
+      ${groups
+        .map(
+          (g) => html`<div class="col-group"><h2>${esc(g)}</h2></div><div class="col-list">${list
+            .filter((s) => kindOf(s.id) === g)
+            .map((s) => html`<div class="share-row"><div class="col-name">${esc((s.title ?? s.id).replace(/ \(Sammlung\)$/, ''))}</div>${chips(s)}</div>`)
+            .join('')}</div>`,
+        )
+        .join('')}
+      ${list.length ? '' : emptyState('Noch keine Playlists', 'Sobald eine Playlist synchronisiert ist, kannst du sie hier freigeben.')}`;
+    body.shareState = { users, list };
+  }
+
+  async function changeShare(id, update) {
+    const { users, list } = body.shareState;
+    const s = list.find((x) => x.id === id);
+    const cur = s.share ?? { public: true };
+    const next = update(cur, users.map((u) => u.id));
+    s.share = await api.setShare(id, next).then((r) => r.share ?? next);
+    renderShares();
+  }
+
   // --- Sammlung: Jahrzehnte und Genres in großen Mengen ------------------------
   const SIZES = [0, 100, 250, 500, 1000, 2000];
   const gb = (bytes) => `${(bytes / 1e9).toFixed(bytes < 1e10 ? 1 : 0).replace('.', ',')} GB`;
@@ -970,6 +1023,9 @@ export function libraryView(initialTab, message) {
         await api.saveSettings({ cleanup: { enabled: t.checked } });
         toast(t.checked ? 'Aufräumen an – läuft einmal am Tag' : 'Aufräumen aus');
         render();
+      } else if (t.matches('[data-share-default]')) {
+        await api.saveSettings({ sharing: { default: t.value } });
+        toast(t.value === 'me' ? 'Neue Playlists siehst erst mal nur du' : 'Neue Playlists sehen alle');
       } else if (t.matches('[data-cleanup-days]')) {
         await api.saveSettings({ cleanup: { days: Number(t.value) } });
         render();
@@ -1037,6 +1093,19 @@ export function libraryView(initialTab, message) {
         },
         (n) => `${n === 1 ? 'Playlist wird' : `${n} Playlists werden`} in Jellyfin angelegt`,
       );
+    } else if ((el = t.closest('[data-share-all]'))) {
+      el.disabled = true;
+      changeShare(el.dataset.shareAll, (cur) => (cur.public !== false ? { public: false, users: [] } : { public: true })).catch((err) => toast(`Fehler: ${err.message}`));
+    } else if ((el = t.closest('[data-share-user]'))) {
+      el.disabled = true;
+      const uid = el.dataset.shareUser;
+      changeShare(el.dataset.id, (cur, all) => {
+        // "Alle" aktiv und jemand wird angetippt → alle außer diesem; sonst diesen hinzufügen/entfernen
+        const set = new Set(cur.public !== false ? all : cur.users ?? []);
+        if (set.has(uid)) set.delete(uid);
+        else set.add(uid);
+        return { public: false, users: [...set] };
+      }).catch((err) => toast(`Fehler: ${err.message}`));
     } else if ((el = t.closest('[data-col-apply]'))) {
       const st = body.collectionState;
       const targets = {};

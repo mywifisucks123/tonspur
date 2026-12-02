@@ -16,6 +16,7 @@ import * as downloads from './downloads.js';
 import * as imports from './imports.js';
 import * as jellyfin from './jellyfin.js';
 import * as notify from './notify.js';
+import * as settings from './settings.js';
 import * as soundcloud from './soundcloud.js';
 import * as spotify from './spotify.js';
 import { HttpError, debounce, log, norm, readJson, writeJson } from './util.js';
@@ -59,16 +60,16 @@ export function status() {
       title = imp.title;
       cover = imp.coverSmall ?? imp.cover ?? null;
     } catch {}
-    const { history, lastIds, lastNames, settled, ...rest } = s;
-    return { id, title, cover, mode: 'mirror', ...rest, kept: history?.length ?? 0 };
+    const { history, lastIds, lastNames, settled, shareApplied, ...rest } = s;
+    return { id, title, cover, mode: 'mirror', ...rest, share: shareOf(s), kept: history?.length ?? 0 };
   });
 }
 
 export function get(id) {
   const s = state[id] ?? { enabled: false };
   // Den Verlauf braucht die Oberfläche nicht, nur seine Größe
-  const { history, lastIds, lastNames, settled, ...rest } = s;
-  return { mode: 'mirror', ...rest, kept: history?.length ?? 0 };
+  const { history, lastIds, lastNames, settled, shareApplied, ...rest } = s;
+  return { mode: 'mirror', ...rest, share: state[id] ? shareOf(s) : undefined, kept: history?.length ?? 0 };
 }
 
 /**
@@ -218,6 +219,26 @@ export async function setEnabled(id, enabled) {
   return get(id);
 }
 
+// --- Freigabe: wer sieht die Playlist in Jellyfin? -------------------------------
+
+/** Freigabe der Playlist. Ohne eigene Einstellung: für alle (so wurden ältere Playlists angelegt). */
+const shareOf = (s) => s.share ?? { public: true };
+/** Voreinstellung – gilt nur für Playlists, die neu angelegt werden. */
+const defaultShare = () => (settings.get().sharing.default === 'me' ? { public: false, users: [] } : { public: true });
+
+export async function setShare(id, share) {
+  if (!state[id]) throw new HttpError(404, 'Playlist wird nicht synchronisiert');
+  const users = new Set((await jellyfin.users()).map((u) => u.id));
+  const clean = share?.public === false ? { public: false, users: [...new Set(share.users ?? [])].filter((u) => users.has(u)) } : { public: true };
+  state[id].share = clean;
+  if (state[id].jellyfinId) {
+    await jellyfin.updatePlaylist(state[id].jellyfinId, { share: clean });
+    state[id].shareApplied = JSON.stringify(clean);
+  }
+  await save();
+  return get(id);
+}
+
 /** Spotify neu lesen, Downloads anstoßen, Jellyfin-Playlist aktualisieren. */
 export async function refresh(id) {
   if (running.has(id)) return state[id];
@@ -330,10 +351,27 @@ export async function build(id) {
     s.result = { total: wanted.length, current: current.length, inLibrary: 0, pending };
     return;
   }
-  if (!s.jellyfinId || !(await jellyfin.playlistExists(s.jellyfinId))) {
-    s.jellyfinId = await jellyfin.createPlaylist(playlist.title, ids);
-  } else if (await jellyfin.setPlaylistItems(s.jellyfinId, ids)) {
-    log('sync', `${playlist.title}: ${ids.length}/${wanted.length} Titel in Jellyfin`);
+  const currentName = s.jellyfinId ? await jellyfin.playlistName(s.jellyfinId) : null;
+  if (currentName === null && !s.share) s.share = defaultShare();
+  const share = shareOf(s);
+  const shareKey = JSON.stringify(share);
+  if (currentName === null) {
+    s.jellyfinId = await jellyfin.createPlaylist(playlist.title, ids, share);
+    s.shareApplied = shareKey;
+  } else {
+    if (await jellyfin.setPlaylistItems(s.jellyfinId, ids)) {
+      log('sync', `${playlist.title}: ${ids.length}/${wanted.length} Titel in Jellyfin`);
+    }
+    // Titel geändert (bei Spotify/Deezer oder z. B. Kategorie umbenannt) → Jellyfin-Playlist mitziehen
+    if (currentName !== playlist.title) {
+      await jellyfin.updatePlaylist(s.jellyfinId, { name: playlist.title }).catch((err) => log('sync', `Umbenennen: ${err.message}`));
+    }
+    if (s.shareApplied !== shareKey) {
+      await jellyfin
+        .updatePlaylist(s.jellyfinId, { share })
+        .then(() => (s.shareApplied = shareKey))
+        .catch((err) => log('sync', `Freigabe: ${err.message}`));
+    }
   }
   // Spotify-Cover als Playlist-Bild – nur wenn es neu ist oder sich geändert hat
   if (playlist.cover && s.coverUrl !== playlist.cover) {

@@ -238,10 +238,35 @@ export async function refreshItem(id) {
 
 // --- Playlists (erscheinen in jeder Jellyfin-App, z. B. Finamp) --------------
 
-export async function playlistExists(id) {
+/** Name der Playlist, oder null, wenn es sie nicht (mehr) gibt. */
+export async function playlistName(id) {
   const uid = await userId();
   const res = await jf(`/Items?userId=${uid}&Ids=${encodeURIComponent(id)}`).catch(() => null);
-  return Boolean(res?.Items?.length);
+  return res?.Items?.[0]?.Name ?? null;
+}
+export const playlistExists = async (id) => (await playlistName(id)) !== null;
+
+/** Alle Jellyfin-Nutzer außer dem, mit dem Tonspur arbeitet (der sieht seine Playlists immer). */
+export async function users() {
+  const [list, own] = await Promise.all([jf('/Users'), userId()]);
+  return (list ?? []).filter((u) => u.Id !== own).map((u) => ({ id: u.Id, name: u.Name, disabled: Boolean(u.Policy?.IsDisabled) }));
+}
+
+/**
+ * Freigabe als Jellyfin-Felder: share = { public: true } (alle Nutzer) oder
+ * { public: false, users: [ids] } (nur diese Nutzer, nur lesen).
+ */
+const shareFields = (share) => ({
+  IsPublic: share?.public !== false,
+  Users: share?.public === false ? (share.users ?? []).map((u) => ({ UserId: u, CanEdit: false })) : [],
+});
+
+/** Playlist umbenennen und/oder Freigabe setzen (Jellyfin 10.9+). */
+export async function updatePlaylist(id, { name, share } = {}) {
+  const body = {};
+  if (name) body.Name = name;
+  if (share) Object.assign(body, shareFields(share));
+  await jf(`/Playlists/${encodeURIComponent(id)}`, { method: 'POST', body, timeout: 15000 });
 }
 
 async function playlistEntries(id) {
@@ -250,11 +275,11 @@ async function playlistEntries(id) {
   return (res?.Items ?? []).map((i) => ({ itemId: i.Id, entryId: i.PlaylistItemId }));
 }
 
-export async function createPlaylist(name, ids) {
+export async function createPlaylist(name, ids, share) {
   const uid = await userId();
   const res = await jf('/Playlists', {
     method: 'POST',
-    body: { Name: name, Ids: ids, UserId: uid, MediaType: 'Audio', IsPublic: true },
+    body: { Name: name, Ids: ids, UserId: uid, MediaType: 'Audio', ...shareFields(share) },
     timeout: 30000,
   });
   log('jellyfin', `Playlist "${name}" angelegt (${ids.length} Titel)`);
