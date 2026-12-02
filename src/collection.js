@@ -58,7 +58,16 @@ export const CATEGORIES = [
   { id: 'happy', group: S, name: 'Gute Laune', queries: ['Gute Laune', 'Happy Hits', 'Feel Good Hits', 'Good Vibes'], match: /gute laune|happy|feel.?good|good vibes|fröhlich/i },
   { id: 'sad', group: S, name: 'Traurig', queries: ['Traurige Lieder', 'Sad Songs', 'Sad Hits', 'Herzschmerz'], match: /traurig|sad|herzschmerz|heartbreak|broken heart/i },
   { id: 'lonely', group: S, name: 'Melancholisch & Allein', queries: ['Melancholie', 'Lonely', 'Alone Songs', 'Nachdenklich'], match: /melanchol|lonely|alone|allein|einsam|nachdenklich/i },
-  { id: 'romantic', group: S, name: 'Romantisch', queries: ['Romantische Songs', 'Love Songs', 'Liebeslieder', 'Romantic Hits'], match: /romanti|love song|liebeslied|in love|verliebt/i },
+  // Stimmung für den Abend zu zweit (Dinner, Kuscheln, Date Night) – nicht "Lieder über Liebe"
+  {
+    id: 'romantic',
+    group: S,
+    name: 'Romantisch',
+    v: 2,
+    queries: ['Candlelight Dinner', 'Date Night', 'Romantischer Abend', 'Kuschelsongs', 'Romantic Dinner', 'Slow Dance', 'Romantic Jazz'],
+    match: /candle|kerzen|date night|romantische?r? abend|romantic (dinner|evening|night|jazz)|kuschel|cuddl|slow dance|zu zweit|for two/i,
+    exclude: /hits|charts|party|herzschmerz|heartbreak|breakup|sad|traurig|kinder|kids|schlager|workout/i,
+  },
   { id: 'sensual', group: S, name: 'Sinnlich', queries: ['Sensual', 'Bedroom R&B', 'Slow Jams', 'Sexy Songs'], match: /sensual|bedroom|slow jam|sexy|sinnlich/i },
   { id: 'party', group: S, name: 'Party', queries: ['Party Hits', 'Partymix', 'Party Classics', 'Pre-Party'], match: /party/i },
   { id: 'motivation', group: S, name: 'Motivation', queries: ['Motivation', 'Power Songs', 'Beast Mode', 'Pump Up'], match: /motivat|power|beast mode|pump.?up/i },
@@ -94,7 +103,12 @@ const today = () => new Date().toISOString().slice(0, 10);
 export async function init() {
   state = { targets: {}, cats: {}, queue: [], queued: 0, dailyLimit: 1000, day: today(), today: 0, paused: false, notice: null, ...(await readJson(FILE, {})) };
   // Nach Neustart unterbrochene Zusammenstellung neu anstoßen
-  if (Object.values(state.cats).some((c) => c.status === 'collecting')) collectMissing().catch(() => {});
+  // Nach Neustart unterbrochene oder geänderte Kategorien (neue Suchdefinition) neu zusammenstellen
+  const outdated = Object.keys(state.targets).some((id) => {
+    const c = state.cats[id];
+    return c?.status === 'collecting' || (c?.status === 'ready' && (c.v ?? 1) !== (byId.get(id)?.v ?? 1));
+  });
+  if (outdated) setTimeout(() => collectMissing().catch(() => {}), 20 * 1000);
   setInterval(() => pump().catch((err) => log('sammlung', err.message)), PUMP_MS);
   // Alte Warteschlange (vor dem Reihum-Mischen) einmal neu ordnen
   if (state.queue.length) setTimeout(() => rebuildQueue().catch((err) => log('sammlung', err.message)), 30 * 1000);
@@ -110,7 +124,7 @@ async function collect(cat, target) {
   for (const q of cat.queries) {
     const list = await deezer.searchPlaylists(q, 25).catch(() => []);
     list.forEach((p, i) => {
-      if (!cat.match.test(p.title) || p.nbTracks < 20) return;
+      if (!cat.match.test(p.title) || cat.exclude?.test(p.title) || p.nbTracks < 20) return;
       const score = (/deezer/i.test(p.owner) ? 1000 : 0) + (25 - i) * 4 + Math.min(p.nbTracks, 300) / 10;
       const prev = found.get(p.id);
       if (!prev || prev.score < score) found.set(p.id, { ...p, score });
@@ -149,7 +163,8 @@ async function collectMissing() {
   try {
     for (const [catId, target] of Object.entries(state.targets)) {
       const c = state.cats[catId];
-      if (c?.status === 'ready' && c.target === target) continue;
+      // Neu zusammenstellen, wenn sich Anzahl oder Suchdefinition (v) geändert hat
+      if (c?.status === 'ready' && c.target === target && (c.v ?? 1) === (byId.get(catId)?.v ?? 1)) continue;
       const cat = byId.get(catId);
       state.cats[catId] = { ...c, status: 'collecting', target };
       await save();
@@ -171,7 +186,7 @@ async function collectMissing() {
           complete: true,
           importedAt: Date.now(),
         });
-        state.cats[catId] = { status: 'ready', target, count: tracks.length, sources, at: Date.now() };
+        state.cats[catId] = { status: 'ready', target, count: tracks.length, sources, at: Date.now(), v: cat.v ?? 1 };
         log('sammlung', `${cat.name}: ${tracks.length} Songs aus ${sources.length} Playlists`);
         await sync.setCollection(importId(catId), true);
       } catch (err) {
