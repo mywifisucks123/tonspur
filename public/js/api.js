@@ -91,6 +91,7 @@ export const api = {
     if (!res.ok) throw new Error(data.error ?? `HTTP ${res.status}`);
     return data;
   },
+  resetCover: (id) => request(`/sync/${encodeURIComponent(id)}/cover/reset`, { method: 'POST' }),
   runSync: (id) => request(`/sync/${encodeURIComponent(id)}/run`, { method: 'POST' }),
   health: () => request('/health'),
 };

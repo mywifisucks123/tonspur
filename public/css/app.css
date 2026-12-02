@@ -305,6 +305,7 @@ svg { display: block; }
 }
 .share-row { padding: 10px 14px; border-bottom: 0.5px solid var(--sep); }
 .share-row:last-child { border-bottom: 0; }
+.share-head { display: flex; align-items: center; gap: 10px; justify-content: space-between; }
 .share-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 .chip { padding: 6px 12px; border-radius: 999px; background: var(--surface-2); color: var(--text-2); font-size: 13px; font-weight: 600; }
 .chip.on { background: var(--accent); color: #fff; }

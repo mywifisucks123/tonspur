@@ -451,7 +451,8 @@ export async function playlistView(id, source = 'dz') {
                   ? `Neue Songs kommen dazu, bei ${origin} entfernte bleiben in Jellyfin (hinten angehängt).`
                   : `Exakte Kopie: bei ${origin} entfernte Songs fliegen auch in Jellyfin raus. Gut für Charts.`
               }</div>
-              <button class="btn small sync-run" data-sync-run="${esc(syncId)}">Jetzt abgleichen</button>`
+              <button class="btn small sync-run" data-sync-run="${esc(syncId)}">Jetzt abgleichen</button>
+              ${syncState.coverLocked ? `<button class="btn small sync-run" data-cover-reset="${esc(syncId)}">Eigenes Cover zurücksetzen</button>` : ''}`
             : ''
         }
       </div>`
@@ -902,7 +903,10 @@ export function libraryView(initialTab, message) {
         .map(
           (g) => html`<div class="col-group"><h2>${esc(g)}</h2></div><div class="col-list">${list
             .filter((s) => kindOf(s.id) === g)
-            .map((s) => html`<div class="share-row"><div class="col-name">${esc((s.title ?? s.id).replace(/ \(Sammlung\)$/, ''))}</div>${chips(s)}</div>`)
+            .map(
+              (s) => html`<div class="share-row"><div class="share-head"><div class="col-name">${esc((s.title ?? s.id).replace(/ \(Sammlung\)$/, ''))}</div>
+                ${s.coverLocked ? `<button class="chip" data-cover-reset="${esc(s.id)}" title="Eigenes Cover verwerfen">eigenes Cover ↺</button>` : ''}</div>${chips(s)}</div>`,
+            )
             .join('')}</div>`,
         )
         .join('')}
@@ -1157,6 +1161,9 @@ export function libraryView(initialTab, message) {
         },
         (n) => `${n === 1 ? 'Playlist wird' : `${n} Playlists werden`} in Jellyfin angelegt`,
       );
+    } else if ((el = t.closest('[data-cover-reset]'))) {
+      if (!confirm('Eigenes Cover verwerfen und wieder das ursprüngliche verwenden?')) return;
+      act(el, () => api.resetCover(el.dataset.coverReset), 'Cover zurückgesetzt');
     } else if ((el = t.closest('[data-share-all]'))) {
       el.disabled = true;
       changeShare(el.dataset.shareAll, (cur) => (cur.public !== false ? { public: false, users: [] } : { public: true })).catch((err) => toast(`Fehler: ${err.message}`));

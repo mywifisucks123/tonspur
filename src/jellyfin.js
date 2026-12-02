@@ -240,9 +240,20 @@ export async function refreshItem(id) {
 
 /** Name der Playlist, oder null, wenn es sie nicht (mehr) gibt. */
 export async function playlistName(id) {
+  return (await playlistInfo(id))?.name ?? null;
+}
+
+/** Name und Kennung des aktuellen Hauptbilds (ändert sich, sobald jemand ein anderes Bild setzt). */
+export async function playlistInfo(id) {
   const uid = await userId();
   const res = await jf(`/Items?userId=${uid}&Ids=${encodeURIComponent(id)}`).catch(() => null);
-  return res?.Items?.[0]?.Name ?? null;
+  const item = res?.Items?.[0];
+  return item ? { name: item.Name, imageTag: item.ImageTags?.Primary ?? null } : null;
+}
+
+/** Hauptbild entfernen – Jellyfin erzeugt dann wieder sein eigenes (Collage aus den Songs). */
+export async function deleteItemImage(id) {
+  await jf(`/Items/${encodeURIComponent(id)}/Images/Primary`, { method: 'DELETE' });
 }
 export const playlistExists = async (id) => (await playlistName(id)) !== null;
 

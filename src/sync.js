@@ -60,7 +60,7 @@ export function status() {
       title = imp.title;
       cover = imp.coverSmall ?? imp.cover ?? null;
     } catch {}
-    const { history, lastIds, lastNames, settled, shareApplied, ...rest } = s;
+    const { history, lastIds, lastNames, settled, shareApplied, coverTag, coverUrl, ...rest } = s;
     return { id, title, cover, mode: 'mirror', ...rest, share: shareOf(s), kept: history?.length ?? 0 };
   });
 }
@@ -68,7 +68,7 @@ export function status() {
 export function get(id) {
   const s = state[id] ?? { enabled: false };
   // Den Verlauf braucht die Oberfläche nicht, nur seine Größe
-  const { history, lastIds, lastNames, settled, shareApplied, ...rest } = s;
+  const { history, lastIds, lastNames, settled, shareApplied, coverTag, coverUrl, ...rest } = s;
   return { mode: 'mirror', ...rest, share: state[id] ? shareOf(s) : undefined, kept: history?.length ?? 0 };
 }
 
@@ -373,18 +373,52 @@ export async function build(id) {
         .catch((err) => log('sync', `Freigabe: ${err.message}`));
     }
   }
-  // Spotify-Cover als Playlist-Bild – nur wenn es neu ist oder sich geändert hat
-  if (playlist.cover && s.coverUrl !== playlist.cover) {
-    try {
-      await jellyfin.setItemImage(s.jellyfinId, playlist.cover);
-      s.coverUrl = playlist.cover;
-    } catch (err) {
-      log('sync', `${playlist.title}: Cover nicht gesetzt (${err.message})`);
-    }
-  }
+  await applyCover(s, playlist);
   s.lastBuild = Date.now();
   s.result = { total: wanted.length, current: current.length, inLibrary: ids.length, pending };
   await save();
+}
+
+/**
+ * Cover der Quelle (Spotify/Deezer/Sammlung) als Playlist-Bild setzen – aber nie ein Bild
+ * überschreiben, das du selbst in Jellyfin gesetzt hast. Tonspur merkt sich die Kennung des
+ * Bilds, das es selbst hochgeladen hat; steht dort ein anderes, ist es deins (coverLocked).
+ */
+async function applyCover(s, playlist) {
+  if (s.coverLocked) return;
+  try {
+    const info = await jellyfin.playlistInfo(s.jellyfinId);
+    if (!info) return;
+    // Playlists von vor dieser Version: Bild stammt von Tonspur, Kennung einmal übernehmen
+    if (s.coverUrl && !s.coverTag && info.imageTag) s.coverTag = info.imageTag;
+    if (s.coverTag && info.imageTag && info.imageTag !== s.coverTag) {
+      s.coverLocked = true;
+      log('sync', `${playlist.title}: eigenes Cover erkannt – wird nicht mehr überschrieben`);
+      return;
+    }
+    if (playlist.cover && (s.coverUrl !== playlist.cover || !info.imageTag)) {
+      await jellyfin.setItemImage(s.jellyfinId, playlist.cover);
+      s.coverUrl = playlist.cover;
+      s.coverTag = (await jellyfin.playlistInfo(s.jellyfinId))?.imageTag ?? null;
+    }
+  } catch (err) {
+    log('sync', `${playlist.title}: Cover nicht gesetzt (${err.message})`);
+  }
+}
+
+/** Eigenes Cover verwerfen: wieder das der Quelle, oder Jellyfins Collage, wenn es keins gibt. */
+export async function resetCover(id) {
+  const s = state[id];
+  if (!s?.jellyfinId) throw new HttpError(404, 'Playlist wird nicht synchronisiert');
+  Object.assign(s, { coverLocked: false, coverUrl: null, coverTag: null });
+  let playlist = null;
+  try {
+    playlist = imports.get(id);
+  } catch {}
+  if (playlist?.cover) await applyCover(s, playlist);
+  else await jellyfin.deleteItemImage(s.jellyfinId).catch(() => {});
+  await save();
+  return get(id);
 }
 
 async function refreshAll() {

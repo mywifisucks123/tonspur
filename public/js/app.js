@@ -223,6 +223,20 @@ document.addEventListener('click', (e) => {
       .finally(() => syncMode.parentElement?.querySelectorAll('button').forEach((b) => (b.disabled = false)));
     return;
   }
+  const coverReset = t.closest('.sync-box [data-cover-reset]');
+  if (coverReset) {
+    if (!confirm('Eigenes Cover verwerfen und wieder das ursprüngliche verwenden?')) return;
+    coverReset.disabled = true;
+    api
+      .resetCover(coverReset.dataset.coverReset)
+      .then(() => {
+        toast('Cover zurückgesetzt');
+        rerender();
+      })
+      .catch((err) => toast(`Fehler: ${err.message}`))
+      .finally(() => (coverReset.disabled = false));
+    return;
+  }
   const syncRun = t.closest('[data-sync-run]');
   if (syncRun) {
     syncRun.disabled = true;
