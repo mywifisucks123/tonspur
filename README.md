@@ -84,6 +84,24 @@ Läuft Premium aus, meldet Tonspur das (Status + Push) und lässt die Playlists 
 
 Wie bei Spotify: Auf der Playlist-Seite „Synchronisieren“ (oder der Download-Knopf) legt die Playlist in Jellyfin an, lädt die Songs und hält sie aktuell – wahlweise „Wie bei Deezer/SoundCloud“ oder „Songs behalten“. Früher nur als Songs geladene Playlists schlägt Bibliothek → Playlists zum nachträglichen Anlegen vor (erkannt über die Download-Historie, mind. 80 % Übereinstimmung).
 
+## Spotify-Hörhistorie (Bibliothek → Spotify)
+
+Auf spotify.com/account/privacy den „Erweiterten Streamingverlauf“ anfordern (dauert bis zu 30 Tage), die ZIP hochladen und „ab X-mal gehört“ wählen. Tonspur zählt Wiedergaben ab 30 Sekunden, gleicht mit Deezer ab und legt „Meistgehört (Spotify)“ und „Wiederentdecken (Spotify)“ (seit 2 Jahren nicht gehört) an. Geladen wird vor der Sammlung in MP3 320; was Deezer nicht hat, kommt von YouTube.
+
+## Einmal im Jahr Deezer Premium
+
+1. Premium abschließen, `docker compose -f homeserver.compose.yml restart tonspur` (erst dann versucht Deemix wieder 320).
+2. Bibliothek → Status → Qualität: alles unter 320 kbps neu laden.
+3. Bibliothek → Sammlung → „Alle neu zusammenstellen“: neue Hits kommen dazu.
+4. Ggf. neuen Spotify-Datenexport hochladen.
+
+## Backup
+
+`scripts/backup.sh <Ziel>` sichert Musik, YouTube-Audio, Jellyfin-Einstellungen (Playlists, Favoriten), Tonspur-Daten, Deemix/Pinchflat-Einstellungen und die `.env` auf eine zweite Platte. Bricht ab, wenn das Ziel nicht eingebunden ist. Gelöschte Dateien bleiben 30 Tage unter `<Ziel>/tonspur/geloescht/`. Nächtlich per `sudo crontab -e`:
+```
+30 4 * * * /home/tim/tonspur/scripts/backup.sh /mnt/backup >> /home/tim/tonspur/backup.log 2>&1
+```
+
 ## Freigaben (Bibliothek → Freigaben)
 
 Pro Playlist festlegen, welche Jellyfin-Nutzer sie sehen: „Alle“ oder einzelne Nutzer (nur lesen). Dazu eine Voreinstellung für neu angelegte Playlists („alle“ oder „nur ich“). Braucht Jellyfin 10.9 oder neuer. Die Songs selbst sehen weiterhin alle Nutzer mit Zugriff auf die Musikbibliothek.
@@ -226,6 +244,7 @@ tonspur/
 │   ├── notify.js       Push über ntfy
 │   ├── lyrics.js       Songtexte von LRCLIB als .lrc neben die Dateien
 │   ├── collection.js   Sammlung: Jahrzehnte/Genres in großen Mengen laden
+│   ├── history.js      Spotify-Hörhistorie (Datenexport) importieren
 │   ├── settings.js     in der App geänderte Einstellungen
 │   ├── media.js        ffmpeg, schneller Download, Tags/Cover, Zwischenspeicher
 │   ├── favorites.js    Favoriten als JSON
@@ -257,6 +276,7 @@ tonspur/
 | POST | `/api/sync-source` `{source, id, mode}` | Deezer-/SoundCloud-Playlist synchronisieren |
 | GET | `/api/sync-suggestions` | früher geladene Playlists, die man als Playlist anlegen kann |
 | GET | `/api/users` | Jellyfin-Nutzer (für Freigaben) |
+| POST/GET | `/api/history/upload`, `/api/history`, `/api/history/apply` `{minPlays}` | Spotify-Hörhistorie |
 | POST | `/api/sync/:id/share` `{public, users}` | Freigabe einer Playlist setzen |
 | GET | `/api/spotify/account`, `/api/spotify/playlists` | Spotify-Verbindung, eigene Playlists |
 | GET | `/api/spotify/login?redirect=`, `/api/spotify/callback` | Spotify verbinden (OAuth) |

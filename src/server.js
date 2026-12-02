@@ -7,6 +7,7 @@ import * as deemix from './deemix.js';
 import * as deezer from './deezer.js';
 import * as downloads from './downloads.js';
 import * as favorites from './favorites.js';
+import * as history from './history.js';
 import * as imports from './imports.js';
 import * as jellyfin from './jellyfin.js';
 import * as lyrics from './lyrics.js';
@@ -150,6 +151,14 @@ api.get('/cleanup', async (_req, res) => res.json(await cleanup.status()));
 api.post('/cleanup/run', async (_req, res) => res.json(await cleanup.run({ manual: true })));
 api.get('/upgrade', async (_req, res) => res.json(await upgrade.status()));
 api.post('/upgrade', async (_req, res) => res.json(await upgrade.start()));
+// Spotify-Hörhistorie (Datenexport): ZIP oder JSON als Rohdaten hochladen
+api.post('/history/upload', express.raw({ type: () => true, limit: '500mb' }), async (req, res) => {
+  if (!req.body?.length) throw new HttpError(400, 'Leere Datei');
+  res.json(await history.upload(req.body, { name: String(req.query.name ?? ''), reset: req.query.append !== '1' }));
+});
+api.get('/history', (_req, res) => res.json(history.status()));
+api.post('/history/apply', (req, res) => res.json(history.apply(req.body?.minPlays)));
+
 api.get('/collection', async (_req, res) => res.json(await collection.status()));
 api.post('/collection', async (req, res) => res.json(await collection.update(req.body ?? {})));
 api.get('/lyrics', (_req, res) => res.json(lyrics.status()));
@@ -360,7 +369,7 @@ app.use((req, res, next) => {
 
 await settings.init();
 await Promise.all([favorites.init(), downloads.init(), resolver.init(), soundcloud.init(), imports.init(), spotify.init()]);
-await Promise.all([sync.init(), cleanup.init(), upgrade.init(), lyrics.init(), collection.init()]);
+await Promise.all([sync.init(), cleanup.init(), upgrade.init(), lyrics.init(), collection.init(), history.init()]);
 
 app.listen(config.port, config.host, async () => {
   log('server', `läuft auf http://${config.host}:${config.port}`);

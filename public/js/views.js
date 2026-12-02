@@ -463,7 +463,7 @@ export async function playlistView(id, source = 'dz') {
           ${missing.length ? `${missing.length} von ${p.tracks.length + missing.length} Titeln gibt es bei Deezer nicht.` : 'Alle Titel bei Deezer gefunden.'}
           ${p.complete === false ? ' Spotify zeigt ohne Zugangsdaten nur die ersten ~100 Titel.' : ''}
           <div class="actions" style="padding-left:0;padding-right:0">
-            <a class="btn small" href="#/import?u=${encodeURIComponent(p.link)}">Neu abgleichen</a>
+            ${p.link ? `<a class="btn small" href="#/import?u=${encodeURIComponent(p.link)}">Neu abgleichen</a>` : ''}
             <button class="btn small" data-remove-import="${esc(p.id)}">Entfernen</button>
           </div>
           ${missing.length ? `<details><summary>Nicht gefunden</summary>${missing.map((m) => `<div>${esc(m)}</div>`).join('')}</details>` : ''}
@@ -757,6 +757,54 @@ export function libraryView(initialTab, message) {
 
   // --- Spotify-Konto: Lieblingssongs und eigene Playlists -----------------------
   async function renderSpotify() {
+    await renderSpotifyAccount();
+    if (tab !== 'spotify') return;
+    const box = document.createElement('div');
+    box.className = 'panel';
+    box.dataset.history = '';
+    body.append(box);
+    await renderHistory(box);
+  }
+
+  // Spotify-Datenexport: alles, was du je oft gehört hast
+  async function renderHistory(box) {
+    const h = await api.history().catch((err) => ({ error: err.message }));
+    if (!box.isConnected) return;
+    const year = (ts) => (ts ? ts.slice(0, 4) : '?');
+    const upload = html`<label class="btn small upload">ZIP von Spotify hochladen<input type="file" accept=".zip,.json,application/zip,application/json" multiple data-history-file hidden></label>`;
+    if (h.error) {
+      box.innerHTML = `<p class="warn">${esc(h.error)}</p>`;
+      return;
+    }
+    if (!h.loaded) {
+      box.innerHTML = html`<div class="panel-title">Deine Spotify-Hörhistorie</div>
+        <div class="panel-sub">Damit nichts fehlt, was du je gern gehört hast: Spotify gibt dir auf Anfrage jede Wiedergabe seit Kontoerstellung heraus. Tonspur legt daraus „Meistgehört (Spotify)“ und „Wiederentdecken (Spotify)“ an und lädt alles.</div>
+        <ol class="steps">
+          <li>Auf <b>spotify.com/account/privacy</b> unten „<b>Erweiterter Streamingverlauf</b>“ anhaken und anfordern (nicht „Kontodaten“).</li>
+          <li>Spotify schickt die ZIP per Mail – das dauert bis zu 30 Tage.</li>
+          <li>Die ZIP hier hochladen (ungeöffnet; entpackte JSON-Dateien gehen auch).</li>
+        </ol>
+        <a class="btn small" href="https://www.spotify.com/de/account/privacy/" target="_blank" rel="noopener">Bei Spotify anfordern</a> ${upload}`;
+      return;
+    }
+    const j = h.job;
+    const running = j?.running;
+    box.innerHTML = html`<div class="panel-title">Deine Spotify-Hörhistorie</div>
+      <div class="panel-sub">${num(h.streams)} Wiedergaben von ${year(h.from)} bis ${year(h.to)} · ${num(h.songs)} verschiedene Songs (ab 30 Sekunden gezählt)</div>
+      <details><summary>Deine Top 15</summary>${h.top.map((t, i) => `<div>${i + 1}. ${esc(t.artist)} – ${esc(t.title)} <span class="muted">${num(t.plays)}×</span></div>`).join('')}</details>
+      ${
+        running
+          ? `<div class="panel-sub">Abgleich mit Deezer: ${num(j.done)} von ${num(j.total)} (${num(j.found)} gefunden) …</div>`
+          : html`<div class="row-inline">Alles ab
+              <select data-history-min>${h.thresholds.map((t) => `<option value="${t.min}" ${t.min === (h.applied?.minPlays ?? 5) ? 'selected' : ''}>${t.min}× gehört – ${num(t.count)} Songs</option>`).join('')}</select></div>
+            <div class="row-buttons"><button class="btn small primary-red" data-history-apply>${h.applied ? 'Erneut übernehmen' : 'Übernehmen'}</button> ${upload}</div>`
+      }
+      ${j?.error ? `<p class="warn">${esc(j.error)}</p>` : ''}
+      ${h.applied ? `<div class="panel-sub">Übernommen (ab ${h.applied.minPlays}×): ${num(h.applied.found)} über Deezer, ${num(h.applied.youtube)} über YouTube, ${num(h.applied.rediscover)} zum Wiederentdecken. Geladen wird vor der Sammlung, in MP3 320.</div>` : ''}`;
+    if (running) setTimeout(() => box.isConnected && renderHistory(box), 3000);
+  }
+
+  async function renderSpotifyAccount() {
     body.innerHTML = skeleton(3);
     const acc = await api.spotifyAccount();
     if (tab !== 'spotify') return;
@@ -910,6 +958,7 @@ export function libraryView(initialTab, message) {
             .map(
               (c) => html`<div class="col-row">
                 <div class="col-name"><div>${esc(c.name)}</div><div class="col-status" data-col-status="${c.id}">${esc(colStatus(c))}</div></div>
+                ${c.status === 'ready' || c.status === 'error' ? `<button class="col-refresh" data-col-refresh="${c.id}" aria-label="${esc(c.name)} neu zusammenstellen" title="Neu zusammenstellen">↻</button>` : ''}
                 <select data-col-size="${c.id}">${[...new Set([...SIZES, c.target])].sort((x, y) => x - y).map((n) => `<option value="${n}" ${n === c.target ? 'selected' : ''}>${n ? num(n) : '–'}</option>`).join('')}</select>
               </div>`,
             )
@@ -923,6 +972,7 @@ export function libraryView(initialTab, message) {
         <div class="row-buttons">
           <button class="btn small primary-red" data-col-apply>Übernehmen</button>
           ${st.queue ? `<button class="btn small" data-col-pause="${st.paused ? '' : '1'}">${st.paused ? 'Fortsetzen' : 'Pausieren'}</button>` : ''}
+          ${st.categories.some((c) => c.target) ? '<button class="btn small" data-col-refresh="all">Alle neu zusammenstellen</button>' : ''}
         </div>
         <p class="footnote" style="padding:8px 0 0">Mehr als etwa 1.000 Songs am Tag fallen bei Deezer eher auf. Auf „–“ stellen entfernt eine Kategorie aus der Warteschlange; schon geladene Songs und die Playlist bleiben.</p>
       </div>`;
@@ -1018,6 +1068,20 @@ export function libraryView(initialTab, message) {
 
   body.addEventListener('change', async (e) => {
     const t = e.target;
+    if (t.matches('[data-history-file]')) {
+      const files = [...t.files];
+      if (!files.length) return;
+      toast('Wird hochgeladen und ausgewertet …');
+      try {
+        for (const [i, f] of files.entries()) await api.uploadHistory(f, i > 0);
+        toast('Hörhistorie eingelesen');
+      } catch (err) {
+        toast(`Fehler: ${err.message}`);
+      }
+      const box = body.querySelector('[data-history]');
+      if (box) renderHistory(box);
+      return;
+    }
     try {
       if (t.matches('[data-cleanup-toggle]')) {
         await api.saveSettings({ cleanup: { enabled: t.checked } });
@@ -1116,6 +1180,23 @@ export function libraryView(initialTab, message) {
       });
       const dailyLimit = Number(body.querySelector('[data-col-limit]').value);
       act(el, () => api.setCollection({ targets, dailyLimit }), Object.keys(targets).length ? 'Übernommen – die Kategorien werden jetzt zusammengestellt' : 'Gespeichert');
+    } else if ((el = t.closest('[data-history-apply]'))) {
+      const min = Number(body.querySelector('[data-history-min]').value);
+      el.disabled = true;
+      api
+        .applyHistory(min)
+        .then(() => {
+          toast('Wird mit Deezer abgeglichen – das dauert ein paar Minuten');
+          renderHistory(body.querySelector('[data-history]'));
+        })
+        .catch((err) => {
+          toast(`Fehler: ${err.message}`);
+          el.disabled = false;
+        });
+    } else if ((el = t.closest('[data-col-refresh]'))) {
+      const all = el.dataset.colRefresh === 'all';
+      if (all && !confirm('Alle Kategorien neu zusammenstellen? Neue Hits kommen dazu, rausgefallene Songs verschwinden aus den Playlists (die Dateien bleiben).')) return;
+      act(el, () => api.setCollection({ refresh: el.dataset.colRefresh }), all ? 'Alle Kategorien werden neu zusammengestellt' : 'Wird neu zusammengestellt');
     } else if ((el = t.closest('[data-col-pause]'))) {
       const paused = Boolean(el.dataset.colPause);
       act(el, () => api.setCollection({ paused }), paused ? 'Pausiert' : 'Geht weiter');

@@ -27,6 +27,7 @@ const G = 'Genres';
 const S = 'Stimmungen';
 const A = 'Aktivitäten';
 const I = 'International';
+const Z = 'Saison';
 export const CATEGORIES = [
   { id: '60s', group: D, name: '60er', queries: ['60er Hits', '60s Hits', 'Best of 60s', 'Sixties Classics'], match: /60|sixties|sechziger/i },
   { id: '70s', group: D, name: '70er', queries: ['70er Hits', '70s Hits', 'Best of 70s', 'Seventies Classics'], match: /70|seventies|siebziger/i },
@@ -134,6 +135,11 @@ export const CATEGORIES = [
     match: [/türk|turk/i],
     exclude: /klasik|classic|nostalji|90lar|80ler|eski|efsane|sanat|legend/i,
   },
+
+  // Saison
+  { id: 'christmas', group: Z, name: 'Weihnachten', queries: ['Christmas Hits', 'Weihnachtslieder', 'Christmas Classics', 'Deutsche Weihnachtslieder', 'Weihnachtshits'], match: /christmas|weihnacht|xmas|x-mas/i },
+  { id: 'newyear', group: Z, name: 'Silvester', queries: ['Silvester Party', 'Silvester Hits', 'New Year Party', 'New Years Eve'], match: /silvester|new year/i },
+  { id: 'carnival', group: Z, name: 'Karneval', queries: ['Karneval Hits', 'Fasching Hits', 'Kölsche Hits', 'Karnevalsmusik'], match: /karneval|fasching|fastnacht|kölsch/i },
 ];
 const byId = new Map(CATEGORIES.map((c) => [c.id, c]));
 const titleFits = (cat, title) =>
@@ -215,7 +221,7 @@ async function collectMissing() {
     for (const [catId, target] of Object.entries(state.targets)) {
       const c = state.cats[catId];
       // Neu zusammenstellen, wenn sich Anzahl oder Suchdefinition (v) geändert hat
-      if (c?.status === 'ready' && c.target === target && (c.v ?? 1) === (byId.get(catId)?.v ?? 1)) continue;
+      if (c?.status === 'ready' && !c.stale && c.target === target && (c.v ?? 1) === (byId.get(catId)?.v ?? 1)) continue;
       const cat = byId.get(catId);
       state.cats[catId] = { ...c, status: 'collecting', target };
       await save();
@@ -262,6 +268,12 @@ async function collectMissing() {
 async function rebuildQueue() {
   const index = await jellyfin.trackIndex({ maxAge: 60000 }).catch(() => null);
   const lists = [];
+  // Zusätzliche Listen (z. B. Spotify-Historie) kommen vor allen Kategorien
+  for (const [id, name] of Object.entries(state.extra ?? {})) {
+    try {
+      lists.push({ catId: id, tracks: imports.get(id).tracks, first: true, name });
+    } catch {}
+  }
   for (const catId of Object.keys(state.targets)) {
     if (state.cats[catId]?.status !== 'ready') continue;
     try {
@@ -270,16 +282,20 @@ async function rebuildQueue() {
   }
   const seen = new Set();
   const queue = [];
-  const longest = Math.max(0, ...lists.map((l) => l.tracks.length));
+  const push = (t, catId) => {
+    if (!t || seen.has(t.id)) return;
+    seen.add(t.id);
+    if (index?.find(t)) return; // schon in der Bibliothek
+    const job = downloads.get(`track:${t.id}`);
+    if (job && job.status !== 'failed') return; // läuft schon oder ist fertig
+    queue.push({ id: t.id, cat: catId });
+  };
+  for (const l of lists.filter((l) => l.first)) for (const t of l.tracks) push(t, l.catId);
+  const cats = lists.filter((l) => !l.first);
+  const longest = Math.max(0, ...cats.map((l) => l.tracks.length));
   for (let i = 0; i < longest; i++) {
-    for (const { catId, tracks } of lists) {
-      const t = tracks[i];
-      if (!t || seen.has(t.id)) continue;
-      seen.add(t.id);
-      if (index?.find(t)) continue; // schon in der Bibliothek
-      const job = downloads.get(`track:${t.id}`);
-      if (job && job.status !== 'failed') continue; // läuft schon oder ist fertig
-      queue.push({ id: t.id, cat: catId });
+    for (const { catId, tracks } of cats) {
+      push(tracks[i], catId);
     }
   }
   const before = state.queue.length;
@@ -312,7 +328,10 @@ async function pump() {
       const existing = downloads.get(`track:${item.id}`);
       if (existing && existing.status !== 'failed') continue;
       try {
-        const job = await downloads.enqueue({ type: 'track', id: item.id, reason: `Sammlung ${cat?.name ?? ''}`.trim(), meta: { noFallback: true, minBitrate: 3 } });
+        const label = cat?.name ?? state.extra?.[item.cat] ?? '';
+        // Kategorien: nur Deezer. Extra-Listen (deine eigene Historie) dürfen auf YouTube ausweichen.
+        const extra = Boolean(state.extra?.[item.cat]);
+        const job = await downloads.enqueue({ type: 'track', id: item.id, reason: `Sammlung ${label}`.trim(), meta: { noFallback: !extra, minBitrate: 3 } });
         // Nur frisch eingereihte zählen (nicht "schon da" oder schon früher geladen)
         if (['queued', 'downloading'].includes(job.status)) {
           state.today++;
@@ -376,8 +395,25 @@ export async function status() {
   };
 }
 
-/** targets: {catId: Anzahl} (0 = Kategorie entfernen), dailyLimit, paused */
-export async function update({ targets, dailyLimit, paused } = {}) {
+/** Weitere Liste (Import-ID) vorrangig über die Warteschlange laden, z. B. die Spotify-Historie. */
+export async function setExtra(id, name) {
+  state.extra = { ...(state.extra ?? {}), [id]: name };
+  await save();
+  await rebuildQueue();
+  pump().catch(() => {});
+}
+
+/** targets: {catId: Anzahl} (0 = Kategorie entfernen), dailyLimit, paused, refresh: [catId] oder 'all' */
+export async function update({ targets, dailyLimit, paused, refresh } = {}) {
+  if (refresh) {
+    // Neu zusammenstellen (z. B. einmal im Jahr im Premium-Monat): Deezers Playlists ändern sich,
+    // neue Hits kommen dazu. Songs, die rausfallen, bleiben auf der Platte (Aufräumen entscheidet).
+    const ids = refresh === 'all' ? Object.keys(state.targets) : [refresh].flat().filter((id) => state.targets[id]);
+    for (const id of ids) if (state.cats[id]) state.cats[id].stale = true;
+    await save();
+    collectMissing().catch((err) => log('sammlung', err.message));
+    return status();
+  }
   if (dailyLimit !== undefined) {
     const n = Number(dailyLimit);
     if (!Number.isInteger(n) || n < 50 || n > 5000) throw new HttpError(400, 'Tageslimit: 50 bis 5000');

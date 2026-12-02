@@ -79,6 +79,18 @@ export const api = {
   syncSuggestions: () => request('/sync-suggestions'),
   users: () => request('/users'),
   setShare: (id, share) => request(`/sync/${encodeURIComponent(id)}/share`, { method: 'POST', body: share }),
+  history: () => request('/history'),
+  applyHistory: (minPlays) => request('/history/apply', { method: 'POST', body: { minPlays } }),
+  async uploadHistory(file, append) {
+    const res = await fetch(`/api/history/upload?name=${encodeURIComponent(file.name)}${append ? '&append=1' : ''}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/octet-stream' },
+      body: file,
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error ?? `HTTP ${res.status}`);
+    return data;
+  },
   runSync: (id) => request(`/sync/${encodeURIComponent(id)}/run`, { method: 'POST' }),
   health: () => request('/health'),
 };
