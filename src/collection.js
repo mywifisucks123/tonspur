@@ -76,15 +76,15 @@ export const CATEGORIES = [
   { id: 'sleep', group: S, name: 'Einschlafen', queries: ['Einschlafen', 'Sleep', 'Schlafmusik'], match: /einschlaf|schlaf|sleep/i },
 
   // Aktivitäten
-  // Nur Hartes fürs Training: Phonk, Hardcore, Heavy, Gym-Rap, Metal – kein Fitness-Pop
+  // Nur Hartes fürs Training: Phonk, Gym-Rap, Drill, Hardstyle, Hard Techno – kein Metal, kein Fitness-Pop
   {
     id: 'gym',
     group: A,
     name: 'Gym & Workout',
-    v: 2,
-    queries: ['Beast Mode', 'Gym Phonk', 'Hardcore Gym', 'Heavy Workout', 'Gym Rap', 'Metal Workout', 'Aggressive Workout'],
-    match: /beast|phonk|hardcore|heavy|gym rap|rap workout|metal|aggressive|hard training|gym hard|bodybuilding|lifting/i,
-    exclude: /pop|hits|charts|party|cardio|yoga|pilates|dance|feel.?good|happy|chill|zumba|aerobic/i,
+    v: 3,
+    queries: ['Beast Mode', 'Gym Phonk', 'Gym Rap', 'Drill Workout', 'Hardstyle Workout', 'Hard Techno Workout', 'Aggressive Workout'],
+    match: /beast|phonk|gym rap|rap workout|drill|hardstyle|hard techno|aggressive|hardcore|bodybuilding|lifting/i,
+    exclude: /metal|rock|punk|pop|hits|charts|party|cardio|yoga|pilates|dance|feel.?good|happy|chill|zumba|aerobic/i,
   },
   { id: 'running', group: A, name: 'Laufen', queries: ['Running', 'Laufen', 'Jogging', 'Running Hits'], match: /running|laufen|jogg|run\b/i },
   { id: 'roadtrip', group: A, name: 'Roadtrip', queries: ['Roadtrip', 'Road Trip', 'Autofahren', 'Driving Songs'], match: /road.?trip|autofahr|driving|\bdrive\b|autobahn/i },
