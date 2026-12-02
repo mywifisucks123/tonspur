@@ -850,7 +850,9 @@ export function libraryView(initialTab, message) {
       </div>
       ${groups
         .map(
-          (g) => html`<h2 class="col-group">${esc(g)}</h2><div class="col-list">${st.categories
+          (g) => html`<div class="col-group"><h2>${esc(g)}</h2>
+              <select data-col-all="${esc(g)}" aria-label="Alle in ${esc(g)}"><option value="">alle …</option>${SIZES.map((n) => `<option value="${n}">${n ? `alle ${num(n)}` : 'alle –'}</option>`).join('')}</select></div>
+            <div class="col-list" data-col-group="${esc(g)}">${st.categories
             .filter((c) => c.group === g)
             .map(
               (c) => html`<div class="col-row">
@@ -871,8 +873,16 @@ export function libraryView(initialTab, message) {
         </div>
         <p class="footnote" style="padding:8px 0 0">Mehr als etwa 1.000 Songs am Tag fallen bei Deezer eher auf. Auf „–“ stellen entfernt eine Kategorie aus der Warteschlange; schon geladene Songs und die Playlist bleiben.</p>
       </div>`;
-    body.querySelectorAll('[data-col-size]').forEach((el) =>
-      el.addEventListener('change', () => (body.querySelector('[data-col-summary]').innerHTML = colSummary(st))),
+    const updateSummary = () => (body.querySelector('[data-col-summary]').innerHTML = colSummary(st));
+    body.querySelectorAll('[data-col-size]').forEach((el) => el.addEventListener('change', updateSummary));
+    // Schnellwahl: alle Kategorien einer Gruppe auf einen Wert (wirkt erst mit „Übernehmen“)
+    body.querySelectorAll('[data-col-all]').forEach((sel) =>
+      sel.addEventListener('change', () => {
+        if (sel.value === '') return;
+        body.querySelectorAll(`[data-col-group="${CSS.escape(sel.dataset.colAll)}"] [data-col-size]`).forEach((s) => (s.value = sel.value));
+        sel.value = '';
+        updateSummary();
+      }),
     );
     body.collectionState = st;
   }

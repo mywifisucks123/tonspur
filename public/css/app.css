@@ -290,7 +290,9 @@ svg { display: block; }
 .switch input:checked + span { background: var(--ok); }
 .switch input:checked + span::after { transform: translateX(20px); }
 .sp-list { margin-top: 8px; }
-.col-group { font-size: 20px; font-weight: 700; margin: 22px var(--gutter) 6px; }
+.col-group { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 22px var(--gutter) 6px; }
+.col-group h2 { font-size: 20px; font-weight: 700; margin: 0; }
+.col-group select { background: var(--surface-2); color: var(--text-2); border: 0; border-radius: 10px; padding: 6px 8px; font: inherit; font-size: 13px; }
 .col-list { margin: 0 var(--gutter); border-radius: 14px; background: var(--surface); border: 0.5px solid var(--sep); overflow: hidden; }
 .col-row { display: flex; align-items: center; gap: 12px; padding: 10px 14px; border-bottom: 0.5px solid var(--sep); }
 .col-row:last-child { border-bottom: 0; }

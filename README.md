@@ -90,7 +90,7 @@ Wie bei Spotify: Auf der Playlist-Seite „Synchronisieren“ (oder der Download
 
 ## Sammlung: Bibliothek in großen Mengen aufbauen (Bibliothek → Sammlung)
 
-Jahrzehnte (60er bis 2020er) und Genres auswählen, je Kategorie 100 bis 2.000 Songs. Tonspur sucht bei Deezer passende Playlists (Redaktions-Playlists bevorzugt) und nimmt die Songs, die dort am häufigsten vorkommen, danach nach Deezer-Beliebtheit. Songs in mehreren Kategorien werden nur einmal geladen. Jede Kategorie wird eine Jellyfin-Playlist „<Name> (Sammlung)“.
+Jahrzehnte (60er bis 2020er), Genres, Stimmungen (Gute Laune, Traurig, Romantisch, Sinnlich, Party …) und Aktivitäten (Gym, Laufen, Roadtrip, Wandern, Fokus, Kochen …) auswählen, je Kategorie 100 bis 2.000 Songs. Tonspur sucht bei Deezer passende Playlists (Redaktions-Playlists bevorzugt) und nimmt die Songs, die dort am häufigsten vorkommen, danach nach Deezer-Beliebtheit. Songs in mehreren Kategorien werden nur einmal geladen. Jede Kategorie wird eine Jellyfin-Playlist „<Name> (Sammlung)“.
 
 Geladen wird nur über Deemix in MP3 320 (kein YouTube-Rückfall), höchstens 20 gleichzeitig und bis zum Tageslimit (Standard 1.000). Lädt Deemix nur noch 128 (Premium abgelaufen), wartet die Sammlung. Vor dem Start prüft Tonspur den freien Speicher (~9 MB pro Song).
 

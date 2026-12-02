@@ -24,6 +24,8 @@ const PUMP_MS = Number(process.env.COLLECTION_PUMP_MS) || 60 * 1000; // *_MS nur
 
 const D = 'Jahrzehnte';
 const G = 'Genres';
+const S = 'Stimmungen';
+const A = 'Aktivitäten';
 export const CATEGORIES = [
   { id: '60s', group: D, name: '60er', queries: ['60er Hits', '60s Hits', 'Best of 60s', 'Sixties Classics'], match: /60|sixties|sechziger/i },
   { id: '70s', group: D, name: '70er', queries: ['70er Hits', '70s Hits', 'Best of 70s', 'Seventies Classics'], match: /70|seventies|siebziger/i },
@@ -51,6 +53,29 @@ export const CATEGORIES = [
   { id: 'classical', group: G, name: 'Klassik', queries: ['Klassik Hits', 'Classical Essentials', 'Best of Classical'], match: /klassik|classical/i },
   { id: 'country', group: G, name: 'Country', queries: ['Country Hits', 'Country Classics'], match: /country/i },
   { id: 'film', group: G, name: 'Filmmusik', queries: ['Filmmusik', 'Movie Soundtracks', 'Best Movie Themes'], match: /film|movie|soundtrack/i },
+
+  // Stimmungen – Suchbegriffe auf Deutsch und Englisch, weil Deezers Redaktion beides nutzt
+  { id: 'happy', group: S, name: 'Gute Laune', queries: ['Gute Laune', 'Happy Hits', 'Feel Good Hits', 'Good Vibes'], match: /gute laune|happy|feel.?good|good vibes|fröhlich/i },
+  { id: 'sad', group: S, name: 'Traurig', queries: ['Traurige Lieder', 'Sad Songs', 'Sad Hits', 'Herzschmerz'], match: /traurig|sad|herzschmerz|heartbreak|broken heart/i },
+  { id: 'lonely', group: S, name: 'Melancholisch & Allein', queries: ['Melancholie', 'Lonely', 'Alone Songs', 'Nachdenklich'], match: /melanchol|lonely|alone|allein|einsam|nachdenklich/i },
+  { id: 'romantic', group: S, name: 'Romantisch', queries: ['Romantische Songs', 'Love Songs', 'Liebeslieder', 'Romantic Hits'], match: /romanti|love song|liebeslied|in love|verliebt/i },
+  { id: 'sensual', group: S, name: 'Sinnlich', queries: ['Sensual', 'Bedroom R&B', 'Slow Jams', 'Sexy Songs'], match: /sensual|bedroom|slow jam|sexy|sinnlich/i },
+  { id: 'party', group: S, name: 'Party', queries: ['Party Hits', 'Partymix', 'Party Classics', 'Pre-Party'], match: /party/i },
+  { id: 'motivation', group: S, name: 'Motivation', queries: ['Motivation', 'Power Songs', 'Beast Mode', 'Pump Up'], match: /motivat|power|beast mode|pump.?up/i },
+  { id: 'relax', group: S, name: 'Entspannen', queries: ['Entspannen', 'Chill Vibes', 'Relax', 'Calm'], match: /entspann|chill|relax|calm|ruhig/i },
+  { id: 'sleep', group: S, name: 'Einschlafen', queries: ['Einschlafen', 'Sleep', 'Schlafmusik'], match: /einschlaf|schlaf|sleep/i },
+
+  // Aktivitäten
+  { id: 'gym', group: A, name: 'Gym & Workout', queries: ['Workout', 'Gym Motivation', 'Fitness Hits', 'Gym'], match: /workout|gym|fitness|training/i },
+  { id: 'running', group: A, name: 'Laufen', queries: ['Running', 'Laufen', 'Jogging', 'Running Hits'], match: /running|laufen|jogg|run\b/i },
+  { id: 'roadtrip', group: A, name: 'Roadtrip', queries: ['Roadtrip', 'Road Trip', 'Autofahren', 'Driving Songs'], match: /road.?trip|autofahr|driving|\bdrive\b|autobahn/i },
+  { id: 'hiking', group: A, name: 'Wandern & Outdoor', queries: ['Wandern', 'Hiking', 'Outdoor', 'Adventure'], match: /wander|hiking|hike|outdoor|adventure|abenteuer/i },
+  { id: 'focus', group: A, name: 'Fokus & Arbeiten', queries: ['Deep Focus', 'Konzentration', 'Fokus', 'Study'], match: /fokus|focus|konzentr|study|lernen|productiv/i },
+  { id: 'cooking', group: A, name: 'Kochen & Dinner', queries: ['Kochen', 'Dinner', 'Dinner Jazz', 'Cooking'], match: /koch|dinner|cooking|abendessen/i },
+  { id: 'morning', group: A, name: 'Morgen & Kaffee', queries: ['Sonntagmorgen', 'Morning Coffee', 'Guten Morgen', 'Kaffee'], match: /morgen|morning|kaffee|coffee|sonntag|sunday|frühstück|breakfast/i },
+  { id: 'summer', group: A, name: 'Sommer & Strand', queries: ['Sommer Hits', 'Summer Hits', 'Beach Hits', 'Strand'], match: /sommer|summer|beach|strand/i },
+  { id: 'acoustic', group: A, name: 'Akustik & Lagerfeuer', queries: ['Akustik', 'Acoustic Hits', 'Lagerfeuer', 'Unplugged'], match: /akusti|acoustic|lagerfeuer|campfire|unplugged/i },
+  { id: 'afterwork', group: A, name: 'Feierabend & Wochenende', queries: ['Feierabend', 'Afterwork', 'Wochenende', 'Friday Feeling'], match: /feierabend|after.?work|wochenende|weekend|freitag|friday/i },
 ];
 const byId = new Map(CATEGORIES.map((c) => [c.id, c]));
 const importId = (catId) => `col-${catId}`;
