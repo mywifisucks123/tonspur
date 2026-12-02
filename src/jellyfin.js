@@ -251,6 +251,24 @@ export async function playlistInfo(id) {
   return item ? { name: item.Name, imageTag: item.ImageTags?.Primary ?? null } : null;
 }
 
+/** Alle Playlists, die der Tonspur-Nutzer sieht (eigene, gesyncte, freigegebene). */
+export async function allPlaylists() {
+  const uid = await userId();
+  const res = await jf(`/Items?userId=${uid}&Recursive=true&IncludeItemTypes=Playlist&Fields=ChildCount,DateCreated&SortBy=SortName`, { timeout: 15000 });
+  return (res?.Items ?? []).map((i) => ({ id: i.Id, name: i.Name, count: i.ChildCount ?? null, imageTag: i.ImageTags?.Primary ?? null }));
+}
+
+/** Aktuelle Freigabe laut Jellyfin (10.9+), oder null, wenn die Version das nicht kann. */
+export async function playlistShare(id) {
+  const p = await jf(`/Playlists/${encodeURIComponent(id)}`).catch(() => null);
+  if (!p) return null;
+  return p.OpenAccess ? { public: true } : { public: false, users: (p.Shares ?? []).map((s) => s.UserId) };
+}
+
+export async function deletePlaylist(id) {
+  await jf(`/Items/${encodeURIComponent(id)}`, { method: 'DELETE', timeout: 15000 });
+}
+
 /** Hauptbild entfernen – Jellyfin erzeugt dann wieder sein eigenes (Collage aus den Songs). */
 export async function deleteItemImage(id) {
   await jf(`/Items/${encodeURIComponent(id)}/Images/Primary`, { method: 'DELETE' });

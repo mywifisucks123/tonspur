@@ -87,6 +87,61 @@ api.post('/sync/:id/run', async (req, res) => {
 });
 // Freigaben: welche Jellyfin-Nutzer eine Playlist sehen
 api.get('/users', async (_req, res) => res.json(await jellyfin.users()));
+// --- Alle Jellyfin-Playlists verwalten (auch selbst angelegte, z. B. in Manet) ------
+
+const SOURCES = [
+  [/^col-/, 'Sammlung'],
+  [/^hist-/, 'Historie'],
+  [/^sp-/, 'Spotify'],
+  [/^dz-/, 'Deezer'],
+  [/^sc-/, 'SoundCloud'],
+];
+api.get('/playlists', async (_req, res) => {
+  const list = await jellyfin.allPlaylists();
+  const out = await Promise.all(
+    list.map(async (p) => {
+      const synced = sync.byJellyfinId(p.id);
+      return {
+        jellyfinId: p.id,
+        name: p.name,
+        count: p.count,
+        image: p.imageTag ? `/api/jf/image/${p.id}` : null,
+        source: synced ? (SOURCES.find(([re]) => re.test(synced.id))?.[1] ?? 'Tonspur') : 'Eigene',
+        syncId: synced?.id ?? null,
+        customName: synced?.customName ?? null,
+        coverLocked: Boolean(synced?.coverLocked),
+        share: (await jellyfin.playlistShare(p.id)) ?? synced?.share ?? null,
+      };
+    }),
+  );
+  res.json(out);
+});
+const synced = (jfId) => sync.byJellyfinId(jfId);
+api.post('/playlists/:jf/share', async (req, res) => {
+  const s = synced(req.params.jf);
+  if (s) return res.json(await sync.setShare(s.id, req.body ?? {}));
+  const share = req.body?.public === false ? { public: false, users: req.body.users ?? [] } : { public: true };
+  await jellyfin.updatePlaylist(req.params.jf, { share });
+  res.json({ share });
+});
+api.post('/playlists/:jf/rename', async (req, res) => {
+  const name = req.body?.name ?? null;
+  const s = synced(req.params.jf);
+  if (s) return res.json(await sync.rename(s.id, name));
+  if (!name?.trim()) throw new HttpError(400, 'Name fehlt');
+  await jellyfin.updatePlaylist(req.params.jf, { name: name.trim().slice(0, 200) });
+  res.json({ ok: true });
+});
+api.delete('/playlists/:jf', async (req, res) => {
+  const s = synced(req.params.jf);
+  if (s?.collection && s.id.startsWith('col-')) {
+    throw new HttpError(409, 'Sammlungs-Playlist: unter Sammlung die Kategorie auf „–“ stellen, sonst wird sie neu angelegt');
+  }
+  if (s) await sync.forget(s.id);
+  await jellyfin.deletePlaylist(req.params.jf);
+  res.json({ ok: true });
+});
+
 api.post('/sync/:id/cover/reset', async (req, res) => res.json(await sync.resetCover(req.params.id)));
 api.post('/sync/:id/share', async (req, res) => res.json(await sync.setShare(req.params.id, req.body ?? {})));
 

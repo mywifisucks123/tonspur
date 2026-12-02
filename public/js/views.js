@@ -583,7 +583,7 @@ const LIB_TABS = [
   ['playlists', 'Playlists'],
   ['spotify', 'Spotify'],
   ['collection', 'Sammlung'],
-  ['shares', 'Freigaben'],
+  ['manage', 'Verwalten'],
   ['local', 'Mac Mini'],
   ['downloads', 'Downloads'],
   ['status', 'Status'],
@@ -595,6 +595,7 @@ export function libraryView(initialTab, message) {
     tab = localStorage.getItem('tonspur:libtab') ?? 'songs';
   } catch {}
   if (initialTab && LIB_TABS.some(([k]) => k === initialTab)) tab = initialTab;
+  if (!LIB_TABS.some(([k]) => k === tab)) tab = tab === 'shares' ? 'manage' : 'songs'; // alter Tab-Name gespeichert
   if (message) setTimeout(() => toast(message), 300);
   let timer;
 
@@ -631,7 +632,7 @@ export function libraryView(initialTab, message) {
         renderSuggestions().catch(() => {});
       }
       else if (tab === 'spotify') await renderSpotify();
-      else if (tab === 'shares') await renderShares();
+      else if (tab === 'manage') await renderManage();
       else if (tab === 'collection') {
         await renderCollection();
         timer = setInterval(() => refreshCollection().catch(() => {}), 5000);
@@ -869,58 +870,77 @@ export function libraryView(initialTab, message) {
       <p class="footnote">„Synchronisieren“ legt die Playlist in Jellyfin an und lädt alle Songs. Ob alte Songs drin bleiben, stellst du auf der Playlist-Seite ein. Große Listen (Lieblingssongs) brauchen beim ersten Mal etwas.</p>`;
   }
 
-  // --- Freigaben: wer sieht welche Playlist in Jellyfin -------------------------
-  const KIND = [
-    ['col-', 'Sammlung'],
-    ['sp-', 'Spotify'],
-    ['dz-', 'Deezer'],
-    ['sc-', 'SoundCloud'],
-  ];
-  const kindOf = (id) => (KIND.find(([p]) => id.startsWith(p)) ?? [null, 'Andere'])[1];
+  // --- Verwalten: alle Jellyfin-Playlists (auch selbst angelegte) ---------------
+  const SOURCES = ['Alle', 'Eigene', 'Spotify', 'Deezer', 'SoundCloud', 'Sammlung', 'Historie'];
+  let manageFilter = 'Alle';
+  let manageQuery = '';
 
-  async function renderShares() {
+  async function renderManage() {
     body.innerHTML = skeleton(4);
-    const [users, synced, st] = await Promise.all([api.users(), api.syncStatus(), api.settings()]);
-    if (tab !== 'shares') return;
-    const list = synced.filter((s) => s.enabled && s.jellyfinId).sort((a, b) => (a.title ?? '').localeCompare(b.title ?? '', 'de'));
-    const chips = (s) => {
-      const pub = s.share?.public !== false;
-      const on = new Set(s.share?.users ?? []);
-      return html`<div class="share-chips">
-        <button class="chip ${pub ? 'on' : ''}" data-share-all="${esc(s.id)}">Alle</button>
-        ${users.map((u) => `<button class="chip ${pub ? 'implied' : on.has(u.id) ? 'on' : ''}" data-share-user="${esc(u.id)}" data-id="${esc(s.id)}">${esc(u.name)}</button>`).join('')}
-      </div>`;
-    };
-    const groups = [...new Set(list.map((s) => kindOf(s.id)))];
-    body.innerHTML = html`<div class="panel">
-        <div class="panel-title">Wer sieht welche Playlist?</div>
-        <div class="panel-sub">Gilt für die Playlists in Jellyfin und Finamp. Du selbst siehst immer alle. Die Songs in der Bibliothek sehen alle Nutzer mit Zugriff auf „Musik“ – hier geht es nur um die Playlists.</div>
-        <div class="row-inline">Neue Playlists sehen
-          <select data-share-default><option value="all" ${st.sharing?.default !== 'me' ? 'selected' : ''}>alle</option><option value="me" ${st.sharing?.default === 'me' ? 'selected' : ''}>nur ich</option></select></div>
-        ${users.length ? '' : '<p class="warn">In Jellyfin gibt es außer dir noch keine Nutzer.</p>'}
-      </div>
-      ${groups
-        .map(
-          (g) => html`<div class="col-group"><h2>${esc(g)}</h2></div><div class="col-list">${list
-            .filter((s) => kindOf(s.id) === g)
-            .map(
-              (s) => html`<div class="share-row"><div class="share-head"><div class="col-name">${esc((s.title ?? s.id).replace(/ \(Sammlung\)$/, ''))}</div>
-                ${s.coverLocked ? `<button class="chip" data-cover-reset="${esc(s.id)}" title="Eigenes Cover verwerfen">eigenes Cover ↺</button>` : ''}</div>${chips(s)}</div>`,
-            )
-            .join('')}</div>`,
-        )
-        .join('')}
-      ${list.length ? '' : emptyState('Noch keine Playlists', 'Sobald eine Playlist synchronisiert ist, kannst du sie hier freigeben.')}`;
-    body.shareState = { users, list };
+    const [users, playlists, st] = await Promise.all([api.users(), api.playlists(), api.settings()]);
+    if (tab !== 'manage') return;
+    body.manageState = { users, playlists, st };
+    drawManage();
   }
 
-  async function changeShare(id, update) {
-    const { users, list } = body.shareState;
-    const s = list.find((x) => x.id === id);
-    const cur = s.share ?? { public: true };
-    const next = update(cur, users.map((u) => u.id));
-    s.share = await api.setShare(id, next).then((r) => r.share ?? next);
-    renderShares();
+  function drawManage() {
+    const { users, playlists, st } = body.manageState;
+    const present = new Set(playlists.map((p) => p.source));
+    const q = manageQuery.trim().toLowerCase();
+    const list = playlists.filter((p) => (manageFilter === 'Alle' || p.source === manageFilter) && (!q || p.name.toLowerCase().includes(q)));
+    const chips = (p) => {
+      if (!p.share) return '<div class="panel-sub">Freigaben brauchen Jellyfin 10.9+</div>';
+      const pub = p.share.public !== false;
+      const on = new Set(p.share.users ?? []);
+      return html`<div class="share-chips">
+        <button class="chip ${pub ? 'on' : ''}" data-share-all="${esc(p.jellyfinId)}">Alle</button>
+        ${users.map((u) => `<button class="chip ${pub ? 'implied' : on.has(u.id) ? 'on' : ''}" data-share-user="${esc(u.id)}" data-id="${esc(p.jellyfinId)}">${esc(u.name)}</button>`).join('')}
+      </div>`;
+    };
+    const row = (p) => html`<div class="mg-row">
+        ${p.image ? `<img src="${esc(p.image)}" alt="" loading="lazy" onerror="this.replaceWith(Object.assign(document.createElement('div'),{className:'sp-ph'}))">` : `<div class="sp-ph">${icons.heart}</div>`}
+        <div class="mg-main">
+          <div class="sp-title">${esc(p.name)}</div>
+          <div class="sp-sub">${esc([p.source, p.count != null ? `${num(p.count)} ${p.count === 1 ? 'Song' : 'Songs'}` : null, p.customName ? 'eigener Name' : null, p.coverLocked ? 'eigenes Cover' : null].filter(Boolean).join(' · '))}</div>
+          ${chips(p)}
+          <div class="mg-actions">
+            <button data-pl-rename="${esc(p.jellyfinId)}">Umbenennen</button>
+            ${p.customName ? `<button data-pl-name-reset="${esc(p.jellyfinId)}">Name ↺</button>` : ''}
+            ${p.coverLocked ? `<button data-cover-reset="${esc(p.syncId)}">Cover ↺</button>` : ''}
+            ${p.source === 'Sammlung' ? '' : `<button class="danger" data-pl-delete="${esc(p.jellyfinId)}">Löschen</button>`}
+          </div>
+        </div>
+      </div>`;
+    body.innerHTML = html`<div class="panel">
+        <div class="panel-title">Alle Playlists in Jellyfin</div>
+        <div class="panel-sub">Auch die, die du in Manet, Finamp oder Jellyfin selbst anlegst. Freigaben, Namen und Cover, die du hier oder in einer App änderst, behält Tonspur bei. Du selbst siehst immer alle.</div>
+        <div class="row-inline">Neue Playlists sehen
+          <select data-share-default><option value="all" ${st.sharing?.default !== 'me' ? 'selected' : ''}>alle</option><option value="me" ${st.sharing?.default === 'me' ? 'selected' : ''}>nur ich</option></select></div>
+        <div class="row-inline"><input type="search" data-manage-search placeholder="Playlist suchen" value="${esc(manageQuery)}"></div>
+      </div>
+      <div class="segmented manage-filter">${SOURCES.filter((x) => x === 'Alle' || present.has(x))
+        .map((x) => `<button class="${x === manageFilter ? 'on' : ''}" data-manage-filter="${x}">${x}</button>`)
+        .join('')}</div>
+      <div class="col-list" style="margin-top:10px">${list.map(row).join('') || '<div class="panel-sub" style="padding:14px">Keine Playlists</div>'}</div>
+      <p class="footnote">Löschen entfernt nur die Playlist, die Songs bleiben. Gesyncte Playlists bitte hier löschen – in einer App gelöscht, legt der Sync sie beim nächsten Abgleich neu an. Sammlungs-Playlists entfernst du über Sammlung → „–“.</p>`;
+    const search = body.querySelector('[data-manage-search]');
+    search?.addEventListener('input', () => {
+      manageQuery = search.value;
+      const pos = search.selectionStart;
+      drawManage();
+      const again = body.querySelector('[data-manage-search]');
+      again.focus();
+      again.setSelectionRange(pos, pos);
+    });
+  }
+
+  async function changeShare(jfId, update) {
+    const { users, playlists } = body.manageState;
+    const p = playlists.find((x) => x.jellyfinId === jfId);
+    const next = update(p.share ?? { public: true }, users.map((u) => u.id));
+    const r = await api.playlistShare(jfId, next);
+    p.share = r.share ?? next;
+    drawManage();
   }
 
   // --- Sammlung: Jahrzehnte und Genres in großen Mengen ------------------------
@@ -1164,6 +1184,20 @@ export function libraryView(initialTab, message) {
     } else if ((el = t.closest('[data-cover-reset]'))) {
       if (!confirm('Eigenes Cover verwerfen und wieder das ursprüngliche verwenden?')) return;
       act(el, () => api.resetCover(el.dataset.coverReset), 'Cover zurückgesetzt');
+    } else if ((el = t.closest('[data-manage-filter]'))) {
+      manageFilter = el.dataset.manageFilter;
+      drawManage();
+    } else if ((el = t.closest('[data-pl-rename]'))) {
+      const p = body.manageState.playlists.find((x) => x.jellyfinId === el.dataset.plRename);
+      const name = prompt('Neuer Name der Playlist:', p.name);
+      if (name && name.trim() && name.trim() !== p.name) act(el, () => api.renamePlaylist(p.jellyfinId, name.trim()), 'Umbenannt – der Name bleibt so');
+    } else if ((el = t.closest('[data-pl-name-reset]'))) {
+      act(el, () => api.renamePlaylist(el.dataset.plNameReset, null), 'Name zurückgesetzt');
+    } else if ((el = t.closest('[data-pl-delete]'))) {
+      const p = body.manageState.playlists.find((x) => x.jellyfinId === el.dataset.plDelete);
+      if (confirm(`Playlist „${p.name}“ löschen? Die Songs bleiben in der Bibliothek.${p.syncId ? ' Der Sync wird beendet.' : ''}`)) {
+        act(el, () => api.deletePlaylist(p.jellyfinId), 'Playlist gelöscht');
+      }
     } else if ((el = t.closest('[data-share-all]'))) {
       el.disabled = true;
       changeShare(el.dataset.shareAll, (cur) => (cur.public !== false ? { public: false, users: [] } : { public: true })).catch((err) => toast(`Fehler: ${err.message}`));

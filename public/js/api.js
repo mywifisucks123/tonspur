@@ -92,6 +92,10 @@ export const api = {
     return data;
   },
   resetCover: (id) => request(`/sync/${encodeURIComponent(id)}/cover/reset`, { method: 'POST' }),
+  playlists: () => request('/playlists'),
+  playlistShare: (jfId, share) => request(`/playlists/${encodeURIComponent(jfId)}/share`, { method: 'POST', body: share }),
+  renamePlaylist: (jfId, name) => request(`/playlists/${encodeURIComponent(jfId)}/rename`, { method: 'POST', body: { name } }),
+  deletePlaylist: (jfId) => request(`/playlists/${encodeURIComponent(jfId)}`, { method: 'DELETE' }),
   runSync: (id) => request(`/sync/${encodeURIComponent(id)}/run`, { method: 'POST' }),
   health: () => request('/health'),
 };

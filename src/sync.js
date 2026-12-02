@@ -60,7 +60,7 @@ export function status() {
       title = imp.title;
       cover = imp.coverSmall ?? imp.cover ?? null;
     } catch {}
-    const { history, lastIds, lastNames, settled, shareApplied, coverTag, coverUrl, ...rest } = s;
+    const { history, lastIds, lastNames, settled, shareApplied, coverTag, coverUrl, jfName, ...rest } = s;
     return { id, title, cover, mode: 'mirror', ...rest, share: shareOf(s), kept: history?.length ?? 0 };
   });
 }
@@ -68,7 +68,7 @@ export function status() {
 export function get(id) {
   const s = state[id] ?? { enabled: false };
   // Den Verlauf braucht die Oberfläche nicht, nur seine Größe
-  const { history, lastIds, lastNames, settled, shareApplied, coverTag, coverUrl, ...rest } = s;
+  const { history, lastIds, lastNames, settled, shareApplied, coverTag, coverUrl, jfName, ...rest } = s;
   return { mode: 'mirror', ...rest, share: state[id] ? shareOf(s) : undefined, kept: history?.length ?? 0 };
 }
 
@@ -356,15 +356,28 @@ export async function build(id) {
   const share = shareOf(s);
   const shareKey = JSON.stringify(share);
   if (currentName === null) {
-    s.jellyfinId = await jellyfin.createPlaylist(playlist.title, ids, share);
+    s.jellyfinId = await jellyfin.createPlaylist(s.customName ?? playlist.title, ids, share);
+    s.jfName = s.customName ?? playlist.title;
     s.shareApplied = shareKey;
   } else {
     if (await jellyfin.setPlaylistItems(s.jellyfinId, ids)) {
       log('sync', `${playlist.title}: ${ids.length}/${wanted.length} Titel in Jellyfin`);
     }
-    // Titel geändert (bei Spotify/Deezer oder z. B. Kategorie umbenannt) → Jellyfin-Playlist mitziehen
-    if (currentName !== playlist.title) {
-      await jellyfin.updatePlaylist(s.jellyfinId, { name: playlist.title }).catch((err) => log('sync', `Umbenennen: ${err.message}`));
+    // Name: Tonspur merkt sich, welchen Namen es selbst gesetzt hat (jfName). Weicht der Name in
+    // Jellyfin davon ab, hast du umbenannt (z. B. in Manet) – dann bleibt dein Name (customName).
+    // Sonst folgt die Playlist dem Titel der Quelle (Spotify/Deezer umbenannt, Kategorie umbenannt).
+    s.jfName ??= currentName;
+    if (currentName !== s.jfName) {
+      s.customName = currentName;
+      s.jfName = currentName;
+      log('sync', `${playlist.title}: eigener Name „${currentName}“ erkannt – bleibt so`);
+    }
+    const wantedName = s.customName ?? playlist.title;
+    if (currentName !== wantedName) {
+      await jellyfin
+        .updatePlaylist(s.jellyfinId, { name: wantedName })
+        .then(() => (s.jfName = wantedName))
+        .catch((err) => log('sync', `Umbenennen: ${err.message}`));
     }
     if (s.shareApplied !== shareKey) {
       await jellyfin
@@ -404,6 +417,39 @@ async function applyCover(s, playlist) {
   } catch (err) {
     log('sync', `${playlist.title}: Cover nicht gesetzt (${err.message})`);
   }
+}
+
+/** Name setzen (eigener Name bleibt dauerhaft) oder mit name=null auf den Titel der Quelle zurück. */
+export async function rename(id, name) {
+  const s = state[id];
+  if (!s?.jellyfinId) throw new HttpError(404, 'Playlist wird nicht synchronisiert');
+  const clean = name == null ? null : String(name).trim().slice(0, 200);
+  if (clean === '') throw new HttpError(400, 'Name fehlt');
+  s.customName = clean;
+  let title = clean;
+  if (!title) {
+    try {
+      title = imports.get(id).title;
+    } catch {
+      title = s.jfName;
+    }
+  }
+  await jellyfin.updatePlaylist(s.jellyfinId, { name: title });
+  s.jfName = title;
+  await save();
+  return get(id);
+}
+
+/** Sync-Eintrag zu einer Jellyfin-Playlist (oder null, wenn sie nicht von Tonspur kommt). */
+export function byJellyfinId(jfId) {
+  const hit = Object.entries(state).find(([, s]) => s.jellyfinId === jfId);
+  return hit ? { id: hit[0], ...get(hit[0]) } : null;
+}
+
+/** Sync ganz beenden und vergessen (z. B. weil die Playlist gelöscht wird). */
+export async function forget(id) {
+  delete state[id];
+  await save();
 }
 
 /** Eigenes Cover verwerfen: wieder das der Quelle, oder Jellyfins Collage, wenn es keins gibt. */

@@ -102,9 +102,11 @@ Auf spotify.com/account/privacy den „Erweiterten Streamingverlauf“ anfordern
 30 4 * * * /home/tim/tonspur/scripts/backup.sh /mnt/backup >> /home/tim/tonspur/backup.log 2>&1
 ```
 
-## Freigaben (Bibliothek → Freigaben)
+## Playlists verwalten (Bibliothek → Verwalten)
 
-Pro Playlist festlegen, welche Jellyfin-Nutzer sie sehen: „Alle“ oder einzelne Nutzer (nur lesen). Dazu eine Voreinstellung für neu angelegte Playlists („alle“ oder „nur ich“). Braucht Jellyfin 10.9 oder neuer. Die Songs selbst sehen weiterhin alle Nutzer mit Zugriff auf die Musikbibliothek.
+Alle Jellyfin-Playlists an einer Stelle – gesyncte und selbst angelegte (z. B. in Manet oder Finamp): Freigaben, Umbenennen, Löschen, Cover zurücksetzen, Filter nach Quelle. Eigene Namen und Cover bleiben bei gesyncten Playlists erhalten, auch wenn sie in einer App geändert wurden („Name ↺“ / „Cover ↺“ holt das Original zurück). Gesyncte Playlists in Tonspur löschen – in einer App gelöscht, legt der Sync sie neu an.
+
+Freigaben: Pro Playlist festlegen, welche Jellyfin-Nutzer sie sehen: „Alle“ oder einzelne Nutzer (nur lesen). Dazu eine Voreinstellung für neu angelegte Playlists („alle“ oder „nur ich“). Braucht Jellyfin 10.9 oder neuer. Die Songs selbst sehen weiterhin alle Nutzer mit Zugriff auf die Musikbibliothek.
 
 ## YouTube-Videos (Pinchflat)
 
@@ -278,6 +280,8 @@ tonspur/
 | GET | `/api/users` | Jellyfin-Nutzer (für Freigaben) |
 | POST/GET | `/api/history/upload`, `/api/history`, `/api/history/apply` `{minPlays}` | Spotify-Hörhistorie |
 | POST | `/api/sync/:id/share` `{public, users}` | Freigabe einer Playlist setzen |
+| GET | `/api/playlists` | alle Jellyfin-Playlists mit Quelle, Freigabe, eigenem Namen/Cover |
+| POST/DELETE | `/api/playlists/:jfId/share`, `/rename` `{name}`, `/api/playlists/:jfId` | verwalten |
 | GET | `/api/spotify/account`, `/api/spotify/playlists` | Spotify-Verbindung, eigene Playlists |
 | GET | `/api/spotify/login?redirect=`, `/api/spotify/callback` | Spotify verbinden (OAuth) |
 | GET/POST | `/api/settings` | Aufräumen, ntfy |
