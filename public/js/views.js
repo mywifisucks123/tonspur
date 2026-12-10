@@ -877,14 +877,16 @@ export function libraryView(initialTab, message) {
 
   async function renderManage() {
     body.innerHTML = skeleton(4);
-    const [users, playlists, st] = await Promise.all([api.users(), api.playlists(), api.settings()]);
+    const [users, playlists, st, dupes] = await Promise.all([api.users(), api.playlists(), api.settings(), api.duplicates().catch(() => [])]);
     if (tab !== 'manage') return;
-    body.manageState = { users, playlists, st };
+    // Doppelte nicht in der Liste zeigen – sie stehen oben im Hinweis
+    const dupeIds = new Set(dupes.map((d) => d.id));
+    body.manageState = { users, playlists: playlists.filter((p) => !dupeIds.has(p.jellyfinId)), st, dupes };
     drawManage();
   }
 
   function drawManage() {
-    const { users, playlists, st } = body.manageState;
+    const { users, playlists, st, dupes } = body.manageState;
     const present = new Set(playlists.map((p) => p.source));
     const q = manageQuery.trim().toLowerCase();
     const list = playlists.filter((p) => (manageFilter === 'Alle' || p.source === manageFilter) && (!q || p.name.toLowerCase().includes(q)));
@@ -911,7 +913,15 @@ export function libraryView(initialTab, message) {
           </div>
         </div>
       </div>`;
-    body.innerHTML = html`<div class="panel">
+    const dupePanel = dupes?.length
+      ? html`<div class="panel warn-panel">
+          <div class="panel-title">${num(dupes.length)} doppelte Playlists gefunden</div>
+          <div class="panel-sub">Gleicher Name wie eine Playlist, die Tonspur pflegt, aber veraltet – sie werden nicht mehr aktualisiert. Entstanden durch einen inzwischen behobenen Fehler. Die Songs bleiben beim Löschen erhalten.</div>
+          <details><summary>Anzeigen</summary>${dupes.map((d) => `<div>${esc(d.name)} <span class="muted">${d.count ?? '?'} Songs</span></div>`).join('')}</details>
+          <button class="btn small primary-red" data-dupes-remove>Alle ${num(dupes.length)} löschen</button>
+        </div>`
+      : '';
+    body.innerHTML = html`${dupePanel}<div class="panel">
         <div class="panel-title">Alle Playlists in Jellyfin</div>
         <div class="panel-sub">Auch die, die du in Manet, Finamp oder Jellyfin selbst anlegst. Freigaben, Namen und Cover, die du hier oder in einer App änderst, behält Tonspur bei. Du selbst siehst immer alle.</div>
         <div class="row-inline">Neue Playlists sehen
@@ -1184,6 +1194,10 @@ export function libraryView(initialTab, message) {
     } else if ((el = t.closest('[data-cover-reset]'))) {
       if (!confirm('Eigenes Cover verwerfen und wieder das ursprüngliche verwenden?')) return;
       act(el, () => api.resetCover(el.dataset.coverReset), 'Cover zurückgesetzt');
+    } else if ((el = t.closest('[data-dupes-remove]'))) {
+      if (confirm('Alle doppelten Playlists löschen? Die Playlists, die Tonspur pflegt, und alle Songs bleiben.')) {
+        act(el, () => api.removeDuplicates(), (r) => `${r.removed} doppelte Playlists gelöscht`);
+      }
     } else if ((el = t.closest('[data-manage-filter]'))) {
       manageFilter = el.dataset.manageFilter;
       drawManage();

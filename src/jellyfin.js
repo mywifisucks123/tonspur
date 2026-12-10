@@ -246,7 +246,15 @@ export async function playlistName(id) {
 /** Name und Kennung des aktuellen Hauptbilds (ändert sich, sobald jemand ein anderes Bild setzt). */
 export async function playlistInfo(id) {
   const uid = await userId();
-  const res = await jf(`/Items?userId=${uid}&Ids=${encodeURIComponent(id)}`).catch(() => null);
+  // Wichtig: Fehler (Zeitüberschreitung, Jellyfin beschäftigt) NICHT als "gibt es nicht" werten –
+  // sonst legt der Sync eine zweite Playlist an. Nur eine leere Antwort oder 404 heißt "weg".
+  let res;
+  try {
+    res = await jf(`/Items?userId=${uid}&Ids=${encodeURIComponent(id)}`, { timeout: 30000 });
+  } catch (err) {
+    if (err.status === 404) return null;
+    throw err;
+  }
   const item = res?.Items?.[0];
   return item ? { name: item.Name, imageTag: item.ImageTags?.Primary ?? null } : null;
 }

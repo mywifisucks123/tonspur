@@ -305,6 +305,7 @@ svg { display: block; }
 }
 .share-row { padding: 10px 14px; border-bottom: 0.5px solid var(--sep); }
 .share-row:last-child { border-bottom: 0; }
+.warn-panel { border-color: rgba(255, 159, 10, 0.5); }
 .mg-row { display: flex; gap: 12px; padding: 12px 14px; border-bottom: 0.5px solid var(--sep); }
 .mg-row:last-child { border-bottom: 0; }
 .mg-row img, .mg-row .sp-ph { width: 52px; height: 52px; border-radius: 6px; object-fit: cover; flex: none; }

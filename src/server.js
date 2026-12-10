@@ -117,6 +117,8 @@ api.get('/playlists', async (_req, res) => {
   res.json(out);
 });
 const synced = (jfId) => sync.byJellyfinId(jfId);
+api.get('/playlists/duplicates', async (_req, res) => res.json(await sync.duplicates()));
+api.delete('/playlists/duplicates', async (_req, res) => res.json(await sync.removeDuplicates()));
 api.post('/playlists/:jf/share', async (req, res) => {
   const s = synced(req.params.jf);
   if (s) return res.json(await sync.setShare(s.id, req.body ?? {}));

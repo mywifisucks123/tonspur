@@ -294,7 +294,23 @@ export async function refresh(id) {
 }
 
 /** Jellyfin-Playlist auf den aktuellen Stand der Bibliothek bringen (ohne Spotify zu fragen). */
-export async function build(id) {
+// Nie zwei Aufbauten derselben Playlist gleichzeitig (sonst legen beide eine an)
+const building = new Map();
+export function build(id) {
+  const prev = building.get(id) ?? Promise.resolve();
+  const next = prev.catch(() => {}).then(() => buildOnce(id));
+  building.set(id, next);
+  next.finally(() => building.get(id) === next && building.delete(id)).catch(() => {});
+  return next;
+}
+
+/** Playlist mit genau diesem Namen, die keinem anderen Sync gehört (z. B. nach einem Zeitüberschreitungs-Fehler beim Anlegen). */
+async function orphanByName(id, name) {
+  const owned = new Set(Object.entries(state).filter(([k]) => k !== id).map(([, x]) => x.jellyfinId).filter(Boolean));
+  return (await jellyfin.allPlaylists()).find((p) => p.name === name && !owned.has(p.id)) ?? null;
+}
+
+async function buildOnce(id) {
   const s = state[id];
   if (!s?.enabled) return;
   const playlist = imports.get(id);
@@ -351,14 +367,35 @@ export async function build(id) {
     s.result = { total: wanted.length, current: current.length, inLibrary: 0, pending };
     return;
   }
-  const currentName = s.jellyfinId ? await jellyfin.playlistName(s.jellyfinId) : null;
+  let currentName = s.jellyfinId ? await jellyfin.playlistName(s.jellyfinId) : null;
+  if (currentName === null) {
+    // Bevor eine neue angelegt wird: gibt es sie schon (z. B. weil das Anlegen zuletzt zu lange
+    // dauerte und Tonspur die Antwort verpasst hat)? Dann diese übernehmen statt zu verdoppeln.
+    const found = await orphanByName(id, s.customName ?? s.jfName ?? playlist.title);
+    if (found) {
+      s.jellyfinId = found.id;
+      currentName = found.name;
+      s.jfName = found.name;
+      log('sync', `${playlist.title}: vorhandene Jellyfin-Playlist übernommen`);
+    }
+  }
   if (currentName === null && !s.share) s.share = defaultShare();
   const share = shareOf(s);
   const shareKey = JSON.stringify(share);
   if (currentName === null) {
-    s.jellyfinId = await jellyfin.createPlaylist(s.customName ?? playlist.title, ids, share);
-    s.jfName = s.customName ?? playlist.title;
+    const name = s.customName ?? playlist.title;
+    try {
+      s.jellyfinId = await jellyfin.createPlaylist(name, ids, share);
+    } catch (err) {
+      // Antwort verpasst, aber Jellyfin hat sie evtl. trotzdem angelegt → suchen statt neu anlegen
+      await new Promise((r) => setTimeout(r, 5000));
+      const found = await orphanByName(id, name);
+      if (!found) throw err;
+      s.jellyfinId = found.id;
+    }
+    s.jfName = name;
     s.shareApplied = shareKey;
+    await save();
   } else {
     if (await jellyfin.setPlaylistItems(s.jellyfinId, ids)) {
       log('sync', `${playlist.title}: ${ids.length}/${wanted.length} Titel in Jellyfin`);
@@ -444,6 +481,40 @@ export async function rename(id, name) {
 export function byJellyfinId(jfId) {
   const hit = Object.entries(state).find(([, s]) => s.jellyfinId === jfId);
   return hit ? { id: hit[0], ...get(hit[0]) } : null;
+}
+
+/**
+ * Doppelte Playlists: gleicher Name wie eine von Tonspur geführte Playlist, aber keinem Sync
+ * zugeordnet. Entstehen, wenn früher ein Abgleich die bestehende Playlist nicht gefunden hat.
+ * Sie werden nicht mehr aktualisiert und können weg.
+ */
+export async function duplicates() {
+  const owned = new Set(Object.values(state).map((x) => x.jellyfinId).filter(Boolean));
+  const names = new Set();
+  for (const [id, x] of Object.entries(state)) {
+    if (!x.jellyfinId) continue;
+    let title = null;
+    try {
+      title = imports.get(id).title;
+    } catch {}
+    for (const n of [x.customName, x.jfName, title]) if (n) names.add(n);
+  }
+  return (await jellyfin.allPlaylists()).filter((p) => !owned.has(p.id) && names.has(p.name));
+}
+
+export async function removeDuplicates() {
+  const list = await duplicates();
+  let removed = 0;
+  for (const p of list) {
+    try {
+      await jellyfin.deletePlaylist(p.id);
+      removed++;
+    } catch (err) {
+      log('sync', `Duplikat ${p.name}: ${err.message}`);
+    }
+  }
+  log('sync', `${removed} doppelte Playlists gelöscht`);
+  return { removed };
 }
 
 /** Sync ganz beenden und vergessen (z. B. weil die Playlist gelöscht wird). */
