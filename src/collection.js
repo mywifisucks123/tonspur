@@ -290,7 +290,10 @@ async function rebuildQueue() {
     if (job && job.status !== 'failed') return; // läuft schon oder ist fertig
     queue.push({ id: t.id, cat: catId });
   };
-  for (const l of lists.filter((l) => l.first)) for (const t of l.tracks) push(t, l.catId);
+  // Vorrangige Listen (Historie, Künstler) reihum: Platz 1 jeder Liste, dann Platz 2 …
+  const firsts = lists.filter((l) => l.first);
+  const longestFirst = Math.max(0, ...firsts.map((l) => l.tracks.length));
+  for (let i = 0; i < longestFirst; i++) for (const l of firsts) push(l.tracks[i], l.catId);
   const cats = lists.filter((l) => !l.first);
   const longest = Math.max(0, ...cats.map((l) => l.tracks.length));
   for (let i = 0; i < longest; i++) {
@@ -397,11 +400,27 @@ export async function status() {
 
 /** Weitere Liste (Import-ID) vorrangig über die Warteschlange laden, z. B. die Spotify-Historie. */
 export async function setExtra(id, name) {
-  state.extra = { ...(state.extra ?? {}), [id]: name };
+  return setExtras({ [id]: name });
+}
+
+/** Mehrere Listen auf einmal: {importId: Name} hinzufügen, {importId: null} entfernen. */
+export async function setExtras(changes) {
+  const next = { ...(state.extra ?? {}) };
+  for (const [id, name] of Object.entries(changes)) {
+    if (name) next[id] = name;
+    else delete next[id];
+  }
+  state.extra = next;
   await save();
   await rebuildQueue();
   pump().catch(() => {});
 }
+
+/** Wie viele Songs der Warteschlange gehören zu diesen Listen? */
+export const queuedFor = (ids) => {
+  const set = new Set(ids);
+  return state.queue.filter((q) => set.has(q.cat)).length;
+};
 
 /** targets: {catId: Anzahl} (0 = Kategorie entfernen), dailyLimit, paused, refresh: [catId] oder 'all' */
 export async function update({ targets, dailyLimit, paused, refresh } = {}) {

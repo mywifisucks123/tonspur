@@ -136,6 +136,26 @@ export async function chart() {
   };
 }
 
+// --- Künstler: Suche, Top-Songs, Radio, ähnliche Künstler --------------------------
+
+export async function searchArtists(q, limit = 10) {
+  const r = await cached(`/search/artist?q=${encodeURIComponent(q)}&limit=${limit}`, 24 * 60 * 60 * 1000);
+  return (r.data ?? []).map(mapArtist);
+}
+export async function artistTop(id, limit = 50) {
+  const r = await cached(`/artist/${encodeURIComponent(id)}/top?limit=${limit}`, 6 * 60 * 60 * 1000);
+  return (r.data ?? []).filter((t) => t.readable !== false).map((t) => mapTrack(t));
+}
+/** Deezers Künstler-Radio: bei jedem Abruf eine andere Auswahl (Künstler + ähnliche). */
+export async function artistRadio(id) {
+  const r = await dz(`/artist/${encodeURIComponent(id)}/radio?limit=50`);
+  return (r.data ?? []).filter((t) => t.readable !== false).map((t) => mapTrack(t));
+}
+export async function relatedArtists(id, limit = 10) {
+  const r = await cached(`/artist/${encodeURIComponent(id)}/related?limit=${limit}`, 24 * 60 * 60 * 1000);
+  return (r.data ?? []).map(mapArtist);
+}
+
 /** Playlist-Suche mit Angaben zur Auswahl (Ersteller, Titelanzahl, Bild). */
 export async function searchPlaylists(q, limit = 25) {
   const r = await cached(`/search/playlist?q=${encodeURIComponent(q)}&limit=${limit}`, 24 * 60 * 60 * 1000);

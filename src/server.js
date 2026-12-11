@@ -1,6 +1,7 @@
 import express from 'express';
 import path from 'node:path';
 import { config } from './config.js';
+import * as artists from './artists.js';
 import * as cleanup from './cleanup.js';
 import * as collection from './collection.js';
 import * as deemix from './deemix.js';
@@ -91,6 +92,7 @@ api.get('/users', async (_req, res) => res.json(await jellyfin.users()));
 
 const SOURCES = [
   [/^col-/, 'Sammlung'],
+  [/^(top|radio)-/, 'Künstler'],
   [/^hist-/, 'Historie'],
   [/^sp-/, 'Spotify'],
   [/^dz-/, 'Deezer'],
@@ -138,6 +140,9 @@ api.delete('/playlists/:jf', async (req, res) => {
   const s = synced(req.params.jf);
   if (s?.collection && s.id.startsWith('col-')) {
     throw new HttpError(409, 'Sammlungs-Playlist: unter Sammlung die Kategorie auf „–“ stellen, sonst wird sie neu angelegt');
+  }
+  if (s?.collection && /^(top|radio)-/.test(s.id)) {
+    throw new HttpError(409, 'Künstler-Playlist: unter Künstler entfernen oder das Radio ausschalten');
   }
   if (s) await sync.forget(s.id);
   await jellyfin.deletePlaylist(req.params.jf);
@@ -216,6 +221,13 @@ api.post('/history/upload', express.raw({ type: () => true, limit: '500mb' }), a
 });
 api.get('/history', (_req, res) => res.json(history.status()));
 api.post('/history/apply', (req, res) => res.json(history.apply(req.body?.minPlays)));
+
+// Künstler: Top-Songs und Radio-Playlists
+api.get('/artists', (_req, res) => res.json(artists.status()));
+api.post('/artists', async (req, res) => res.json(await artists.add(req.body?.names, req.body ?? {})));
+api.post('/artists/refresh', async (req, res) => res.json(await artists.refresh(req.body?.id ?? 'all')));
+api.post('/artists/:id', async (req, res) => res.json(await artists.update(req.params.id, req.body ?? {})));
+api.delete('/artists/:id', async (req, res) => res.json(await artists.remove(req.params.id)));
 
 api.get('/collection', async (_req, res) => res.json(await collection.status()));
 api.post('/collection', async (req, res) => res.json(await collection.update(req.body ?? {})));
@@ -427,7 +439,7 @@ app.use((req, res, next) => {
 
 await settings.init();
 await Promise.all([favorites.init(), downloads.init(), resolver.init(), soundcloud.init(), imports.init(), spotify.init()]);
-await Promise.all([sync.init(), cleanup.init(), upgrade.init(), lyrics.init(), collection.init(), history.init()]);
+await Promise.all([sync.init(), cleanup.init(), upgrade.init(), lyrics.init(), collection.init(), history.init(), artists.init()]);
 
 app.listen(config.port, config.host, async () => {
   log('server', `läuft auf http://${config.host}:${config.port}`);

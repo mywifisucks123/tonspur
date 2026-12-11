@@ -84,6 +84,10 @@ Läuft Premium aus, meldet Tonspur das (Status + Push) und lässt die Playlists 
 
 Wie bei Spotify: Auf der Playlist-Seite „Synchronisieren“ (oder der Download-Knopf) legt die Playlist in Jellyfin an, lädt die Songs und hält sie aktuell – wahlweise „Wie bei Deezer/SoundCloud“ oder „Songs behalten“. Früher nur als Songs geladene Playlists schlägt Bibliothek → Playlists zum nachträglichen Anlegen vor (erkannt über die Download-Historie, mind. 80 % Übereinstimmung).
 
+## Lieblingskünstler (Bibliothek → Künstler)
+
+Namen einfügen (einer pro Zeile, Aufzählungszeichen egal), Top 10/25/50/100 wählen. Tonspur sucht jeden Künstler bei Deezer (exakter Name mit den meisten Fans, sonst bester Treffer – abweichende werden zum Prüfen angezeigt), lädt seine Top-Songs als „Top: Name“ und auf Wunsch „Radio: Name“: Deezers Künstler-Radio plus die Top-5 von bis zu zehn ähnlichen Künstlern, abwechselnd gemischt, bis 100 Songs. Geladen wird vorrangig über die Sammlungs-Warteschlange (MP3 320, Tageslimit, Künstler reihum). „alle ↻“ stellt im Premium-Monat neu zusammen.
+
 ## Spotify-Hörhistorie (Bibliothek → Spotify)
 
 Auf spotify.com/account/privacy den „Erweiterten Streamingverlauf“ anfordern (dauert bis zu 30 Tage), die ZIP hochladen und „ab X-mal gehört“ wählen. Tonspur zählt Wiedergaben ab 30 Sekunden, gleicht mit Deezer ab und legt „Meistgehört (Spotify)“ und „Wiederentdecken (Spotify)“ (seit 2 Jahren nicht gehört) an. Geladen wird vor der Sammlung in MP3 320; was Deezer nicht hat, kommt von YouTube.
@@ -247,6 +251,7 @@ tonspur/
 │   ├── lyrics.js       Songtexte von LRCLIB als .lrc neben die Dateien
 │   ├── collection.js   Sammlung: Jahrzehnte/Genres in großen Mengen laden
 │   ├── history.js      Spotify-Hörhistorie (Datenexport) importieren
+│   ├── artists.js      Lieblingskünstler: Top-Songs und Radio-Playlists
 │   ├── settings.js     in der App geänderte Einstellungen
 │   ├── media.js        ffmpeg, schneller Download, Tags/Cover, Zwischenspeicher
 │   ├── favorites.js    Favoriten als JSON
@@ -279,6 +284,7 @@ tonspur/
 | GET | `/api/sync-suggestions` | früher geladene Playlists, die man als Playlist anlegen kann |
 | GET | `/api/users` | Jellyfin-Nutzer (für Freigaben) |
 | POST/GET | `/api/history/upload`, `/api/history`, `/api/history/apply` `{minPlays}` | Spotify-Hörhistorie |
+| GET/POST/DELETE | `/api/artists` `{names, top, radio}`, `/api/artists/:id`, `/api/artists/refresh` | Lieblingskünstler |
 | POST | `/api/sync/:id/share` `{public, users}` | Freigabe einer Playlist setzen |
 | GET | `/api/playlists` | alle Jellyfin-Playlists mit Quelle, Freigabe, eigenem Namen/Cover |
 | POST/DELETE | `/api/playlists/:jfId/share`, `/rename` `{name}`, `/api/playlists/:jfId` | verwalten |

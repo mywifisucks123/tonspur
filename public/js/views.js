@@ -583,6 +583,7 @@ const LIB_TABS = [
   ['playlists', 'Playlists'],
   ['spotify', 'Spotify'],
   ['collection', 'Sammlung'],
+  ['artists', 'Künstler'],
   ['manage', 'Verwalten'],
   ['local', 'Mac Mini'],
   ['downloads', 'Downloads'],
@@ -633,6 +634,10 @@ export function libraryView(initialTab, message) {
       }
       else if (tab === 'spotify') await renderSpotify();
       else if (tab === 'manage') await renderManage();
+      else if (tab === 'artists') {
+        await renderArtists();
+        timer = setInterval(() => refreshArtists().catch(() => {}), 5000);
+      }
       else if (tab === 'collection') {
         await renderCollection();
         timer = setInterval(() => refreshCollection().catch(() => {}), 5000);
@@ -870,8 +875,72 @@ export function libraryView(initialTab, message) {
       <p class="footnote">„Synchronisieren“ legt die Playlist in Jellyfin an und lädt alle Songs. Ob alte Songs drin bleiben, stellst du auf der Playlist-Seite ein. Große Listen (Lieblingssongs) brauchen beim ersten Mal etwas.</p>`;
   }
 
+  // --- Künstler: Top-Songs und Radio per Name -----------------------------------
+  const artistLine = (a) => {
+    if (a.status === 'error') return `Fehler: ${a.error}`;
+    if (a.status !== 'ready') return 'wird zusammengestellt …';
+    const parts = [`Top ${num(a.inLibrary)}/${num(a.count)}`];
+    if (a.radio) parts.push(`Radio ${num(a.radioInLibrary)}/${num(a.radioCount ?? 0)}`);
+    if (a.asked && norm(a.asked) !== norm(a.name)) parts.push(`gesucht: „${a.asked}“`);
+    return parts.join(' · ');
+  };
+  const norm = (x) => String(x ?? '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
+
+  const artistSummary = (st) => {
+    const total = st.artists.reduce((n, a) => n + (a.count ?? a.top) + (a.radio ? a.radioCount ?? 100 : 0), 0);
+    return `${st.queued ? `${num(st.queued)} Songs warten auf den Download` : 'Alles eingereiht'} · insgesamt ~${num(total)} Songs (Doppelte werden nur einmal geladen)`;
+  };
+
+  async function renderArtists() {
+    body.innerHTML = skeleton(3);
+    const st = await api.artists();
+    if (tab !== 'artists') return;
+    body.innerHTML = html`<div class="panel">
+        <div class="panel-title">Lieblingskünstler</div>
+        <div class="panel-sub">Namen einfügen, einer pro Zeile. Tonspur lädt ihre Top-Songs von Deezer (Playlist „Top: Name“) und auf Wunsch ein Radio mit ähnlichen Songs und Künstlern („Radio: Name“). Geladen wird vor der Sammlung, in MP3 320.</div>
+        <textarea data-artist-names rows="6" placeholder="Cro&#10;Pashanim&#10;Kanye West&#10;Ski Aggu"></textarea>
+        <div class="row-inline">Top
+          <select data-artist-top>${st.sizes.map((n) => `<option value="${n}" ${n === 50 ? 'selected' : ''}>${n} Songs</option>`).join('')}</select>
+          <label class="check"><input type="checkbox" data-artist-radio checked> Radio-Playlist</label></div>
+        <div class="row-buttons"><button class="btn small primary-red" data-artist-add>Hinzufügen</button></div>
+        <div data-artist-result></div>
+      </div>
+      ${
+        st.artists.length
+          ? html`<div class="col-group"><h2>${num(st.artists.length)} Künstler</h2>
+              <button class="chip" data-artist-refresh="all" title="Top-Songs und Radio neu zusammenstellen">alle ↻</button></div>
+            <div class="panel-sub" style="margin: 0 var(--gutter) 8px" data-artist-summary>${esc(artistSummary(st))}</div>
+            <div class="col-list">${st.artists
+              .map(
+                (a) => html`<div class="art-row">
+                  ${a.picture ? `<img src="${esc(a.picture)}" alt="" loading="lazy">` : `<div class="sp-ph">${icons.heart}</div>`}
+                  <div class="col-name"><div>${esc(a.name)}</div><div class="col-status" data-artist-status="${esc(a.id)}">${esc(artistLine(a))}</div></div>
+                  <select data-artist-size="${esc(a.id)}" aria-label="Anzahl Top-Songs">${st.sizes.map((n) => `<option value="${n}" ${n === a.top ? 'selected' : ''}>${n}</option>`).join('')}</select>
+                  <button class="chip ${a.radio ? 'on' : ''}" data-artist-radio-toggle="${esc(a.id)}" title="Radio-Playlist">Radio</button>
+                  <button class="col-refresh" data-artist-remove="${esc(a.id)}" aria-label="${esc(a.name)} entfernen" title="Entfernen">×</button>
+                </div>`,
+              )
+              .join('')}</div>`
+          : ''
+      }`;
+    body.artistState = st;
+  }
+
+  async function refreshArtists() {
+    if (tab !== 'artists') return;
+    const st = await api.artists();
+    for (const a of st.artists) {
+      const el = body.querySelector(`[data-artist-status="${CSS.escape(a.id)}"]`);
+      if (el) el.textContent = artistLine(a);
+    }
+    const sum = body.querySelector('[data-artist-summary]');
+    if (sum) sum.textContent = artistSummary(st);
+    // Neue Künstler (z. B. gerade hinzugefügt) → einmal komplett neu zeichnen
+    if (st.artists.length !== (body.artistState?.artists.length ?? 0)) renderArtists();
+  }
+
   // --- Verwalten: alle Jellyfin-Playlists (auch selbst angelegte) ---------------
-  const SOURCES = ['Alle', 'Eigene', 'Spotify', 'Deezer', 'SoundCloud', 'Sammlung', 'Historie'];
+  const SOURCES = ['Alle', 'Eigene', 'Spotify', 'Deezer', 'SoundCloud', 'Sammlung', 'Künstler', 'Historie'];
   let manageFilter = 'Alle';
   let manageQuery = '';
 
@@ -1121,6 +1190,9 @@ export function libraryView(initialTab, message) {
         await api.saveSettings({ cleanup: { enabled: t.checked } });
         toast(t.checked ? 'Aufräumen an – läuft einmal am Tag' : 'Aufräumen aus');
         render();
+      } else if (t.matches('[data-artist-size]')) {
+        await api.updateArtist(t.dataset.artistSize, { top: Number(t.value) });
+        toast('Wird neu zusammengestellt');
       } else if (t.matches('[data-share-default]')) {
         await api.saveSettings({ sharing: { default: t.value } });
         toast(t.value === 'me' ? 'Neue Playlists siehst erst mal nur du' : 'Neue Playlists sehen alle');
@@ -1194,6 +1266,40 @@ export function libraryView(initialTab, message) {
     } else if ((el = t.closest('[data-cover-reset]'))) {
       if (!confirm('Eigenes Cover verwerfen und wieder das ursprüngliche verwenden?')) return;
       act(el, () => api.resetCover(el.dataset.coverReset), 'Cover zurückgesetzt');
+    } else if ((el = t.closest('[data-artist-add]'))) {
+      const names = body.querySelector('[data-artist-names]').value;
+      const top = Number(body.querySelector('[data-artist-top]').value);
+      const radio = body.querySelector('[data-artist-radio]').checked;
+      el.disabled = true;
+      el.textContent = 'Suche bei Deezer …';
+      api
+        .addArtists(names, top, radio)
+        .then((r) => {
+          const odd = r.added.filter((a) => !a.exact);
+          toast(`${r.added.length} Künstler hinzugefügt${r.missing.length ? `, ${r.missing.length} nicht gefunden` : ''}`);
+          return renderArtists().then(() => {
+            const box = body.querySelector('[data-artist-result]');
+            box.innerHTML = [
+              r.missing.length ? `<p class="warn">Nicht gefunden: ${r.missing.map(esc).join(', ')}</p>` : '',
+              odd.length ? `<p class="warn">Bitte prüfen – anders geschrieben gefunden: ${odd.map((a) => `„${esc(a.asked)}“ → ${esc(a.name)}`).join(', ')}</p>` : '',
+            ].join('');
+          });
+        })
+        .catch((err) => {
+          toast(`Fehler: ${err.message}`);
+          el.disabled = false;
+          el.textContent = 'Hinzufügen';
+        });
+    } else if ((el = t.closest('[data-artist-radio-toggle]'))) {
+      const a = body.artistState.artists.find((x) => x.id === el.dataset.artistRadioToggle);
+      act(el, () => api.updateArtist(a.id, { radio: !a.radio }), a.radio ? 'Radio aus' : 'Radio wird zusammengestellt');
+    } else if ((el = t.closest('[data-artist-remove]'))) {
+      const a = body.artistState.artists.find((x) => x.id === el.dataset.artistRemove);
+      if (confirm(`${a.name} entfernen? Noch nicht geladene Songs werden nicht mehr geladen. Geladene Songs und die Playlists bleiben.`)) {
+        act(el, () => api.removeArtist(a.id), `${a.name} entfernt`);
+      }
+    } else if ((el = t.closest('[data-artist-refresh]'))) {
+      if (confirm('Top-Songs und Radio aller Künstler neu zusammenstellen?')) act(el, () => api.refreshArtists('all'), 'Wird neu zusammengestellt');
     } else if ((el = t.closest('[data-dupes-remove]'))) {
       if (confirm('Alle doppelten Playlists löschen? Die Playlists, die Tonspur pflegt, und alle Songs bleiben.')) {
         act(el, () => api.removeDuplicates(), (r) => `${r.removed} doppelte Playlists gelöscht`);

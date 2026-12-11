@@ -98,6 +98,11 @@ export const api = {
   playlistShare: (jfId, share) => request(`/playlists/${encodeURIComponent(jfId)}/share`, { method: 'POST', body: share }),
   renamePlaylist: (jfId, name) => request(`/playlists/${encodeURIComponent(jfId)}/rename`, { method: 'POST', body: { name } }),
   deletePlaylist: (jfId) => request(`/playlists/${encodeURIComponent(jfId)}`, { method: 'DELETE' }),
+  artists: () => request('/artists'),
+  addArtists: (names, top, radio) => request('/artists', { method: 'POST', body: { names, top, radio } }),
+  updateArtist: (id, patch) => request(`/artists/${encodeURIComponent(id)}`, { method: 'POST', body: patch }),
+  removeArtist: (id) => request(`/artists/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  refreshArtists: (id) => request('/artists/refresh', { method: 'POST', body: { id } }),
   runSync: (id) => request(`/sync/${encodeURIComponent(id)}/run`, { method: 'POST' }),
   health: () => request('/health'),
 };

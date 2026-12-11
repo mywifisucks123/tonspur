@@ -306,6 +306,12 @@ svg { display: block; }
 .share-row { padding: 10px 14px; border-bottom: 0.5px solid var(--sep); }
 .share-row:last-child { border-bottom: 0; }
 .warn-panel { border-color: rgba(255, 159, 10, 0.5); }
+.art-row { display: flex; align-items: center; gap: 10px; padding: 10px 14px; border-bottom: 0.5px solid var(--sep); }
+.art-row:last-child { border-bottom: 0; }
+.art-row img, .art-row .sp-ph { width: 44px; height: 44px; border-radius: 50%; object-fit: cover; flex: none; }
+.art-row select { background: var(--surface-2); color: var(--text); border: 0; border-radius: 10px; padding: 6px 8px; font: inherit; font-size: 13px; }
+.panel textarea { width: 100%; margin-top: 10px; background: var(--surface-2); color: var(--text); border: 0; border-radius: 10px; padding: 10px; font: inherit; font-size: 14px; resize: vertical; box-sizing: border-box; }
+.check { display: flex; align-items: center; gap: 6px; color: var(--text); }
 .mg-row { display: flex; gap: 12px; padding: 12px 14px; border-bottom: 0.5px solid var(--sep); }
 .mg-row:last-child { border-bottom: 0; }
 .mg-row img, .mg-row .sp-ph { width: 52px; height: 52px; border-radius: 6px; object-fit: cover; flex: none; }
