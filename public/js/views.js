@@ -765,6 +765,9 @@ export function libraryView(initialTab, message) {
           ${stat('in der Bibliothek', o.library != null ? num(o.library) : '–', `${num(o.stats.done)} über Sammlung/Künstler`)}
         </div>
         ${o.paused ? '<p class="warn">Pausiert – unter Sammlung fortsetzen.</p>' : ''}
+        ${o.artistsPending ? `<div class="panel-sub">Künstler werden zusammengestellt: ${num(o.artistsTotal - o.artistsPending)} von ${num(o.artistsTotal)} – die Warteschlange füllt sich dabei laufend.</div>` : ''}
+        ${o.collectingCats ? `<div class="panel-sub">${num(o.collectingCats)} Sammlungs-Kategorien werden zusammengestellt …</div>` : ''}
+        ${o.stalledMin ? `<p class="warn">Seit ${num(o.stalledMin)} Minuten kein Fortschritt bei Deemix – hängt es? Auf dem Server neu starten: <code>cd ~/tonspur && docker compose -f homeserver.compose.yml restart deemix</code>. Tonspur prüft danach selbst, was angekommen ist, und lädt den Rest neu.</p>` : ''}
         ${o.notice ? `<p class="warn">${esc(o.notice)}</p>` : ''}
         ${premiumNote}
         <div class="row-inline"><span class="dl-key">Premium bis</span><input type="date" data-premium-until value="${esc(o.premiumUntil ?? '')}"></div>

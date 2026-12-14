@@ -238,9 +238,12 @@ async function poll() {
     const states = job.uuids.map((u) => queue.get(u)).filter(Boolean);
     if (!states.length) {
       job.missing = (job.missing ?? 0) + 1;
-      // Eintrag ist aus der Deemix-Queue verschwunden (manuell geleert): als fertig werten
-      if (job.missing > 5 && job.uuids.length) finish(job, 'done');
-      else if (Date.now() - job.createdAt > STUCK_MS) finish(job, 'failed', 'Zeitüberschreitung');
+      // Eintrag ist aus der Deemix-Queue verschwunden (Queue geleert oder Deemix neu gestartet).
+      // Nur als fertig werten, wenn der Song wirklich in der Bibliothek liegt – sonst neu versuchen.
+      if (job.missing > 5 && job.uuids.length && !job.checking) {
+        job.checking = true;
+        vanished(job).finally(() => delete job.checking);
+      } else if (Date.now() - job.createdAt > STUCK_MS) finish(job, 'failed', 'Zeitüberschreitung');
       continue;
     }
     job.missing = 0;
@@ -268,6 +271,15 @@ async function poll() {
       }
     }
   }
+}
+
+async function vanished(job) {
+  if (job.type !== 'track') return finish(job, 'done');
+  jellyfin.forgetMatches();
+  const hit = await jellyfin.findLocal({ id: `chk-${job.id}`, title: job.title, artist: job.artist }).catch(() => null);
+  if (hit) finish(job, 'done');
+  else if (Date.now() - job.createdAt > 20 * 60 * 1000) finish(job, 'failed', 'aus Deemix verschwunden, nicht in der Bibliothek');
+  else job.missing = 0; // Scan evtl. noch nicht durch – später erneut prüfen
 }
 
 function finish(job, status, error = null) {

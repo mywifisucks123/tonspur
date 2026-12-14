@@ -233,7 +233,15 @@ api.post('/artists/:id', async (req, res) => res.json(await artists.update(req.p
 api.delete('/artists/:id', async (req, res) => res.json(await artists.remove(req.params.id)));
 
 // Download-Übersicht
-api.get('/download-overview', async (_req, res) => res.json({ ...(await collection.overview()), premiumUntil: settings.get().premiumUntil }));
+api.get('/download-overview', async (_req, res) => {
+  const a = artists.status().artists;
+  res.json({
+    ...(await collection.overview()),
+    premiumUntil: settings.get().premiumUntil,
+    artistsPending: a.filter((x) => x.status === 'waiting' || x.status === 'collecting').length,
+    artistsTotal: a.length,
+  });
+});
 api.post('/collection/priority', async (req, res) => res.json(await collection.prioritize(String(req.body?.id ?? ''))));
 api.post('/collection/retry', async (_req, res) => res.json(await collection.retryFailed()));
 

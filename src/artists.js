@@ -176,7 +176,15 @@ function asImport(id, title, tracks, cover) {
 async function work() {
   if (busy) return;
   busy = true;
-  const extras = {};
+  let extras = {};
+  // Alle paar Künstler einreihen, damit die Downloads nicht erst nach der ganzen Liste starten
+  const flush = async () => {
+    if (!Object.keys(extras).length) return;
+    const batch = extras;
+    extras = {};
+    await collection.setExtras(batch).catch((err) => log('künstler', err.message));
+  };
+  let since = 0;
   try {
     for (const [id, a] of Object.entries(list)) {
       if (a.status === 'ready' || a.status === 'error') continue;
@@ -206,6 +214,10 @@ async function work() {
         }
         Object.assign(a, { status: 'ready', error: null, at: Date.now() });
         log('künstler', `${a.name}: ${top.length} Top-Songs${a.radio ? `, Radio ${a.radioCount}` : ''}`);
+        if (++since >= 5) {
+          since = 0;
+          await flush();
+        }
       } catch (err) {
         if (err.radioOff) {
           Object.assign(a, { status: 'ready', error: null, radioCount: 0, at: Date.now() });
@@ -219,8 +231,7 @@ async function work() {
     }
   } finally {
     busy = false;
-    // Einmal gebündelt in die Warteschlange (statt pro Künstler neu zu sortieren)
-    if (Object.keys(extras).length) await collection.setExtras(extras).catch((err) => log('künstler', err.message));
+    await flush();
   }
   // Während des Laufs neu hinzugefügte gleich mit erledigen
   if (Object.values(list).some((a) => a.status === 'waiting')) work().catch(() => {});
