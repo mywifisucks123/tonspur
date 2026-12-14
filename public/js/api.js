@@ -103,6 +103,11 @@ export const api = {
   updateArtist: (id, patch) => request(`/artists/${encodeURIComponent(id)}`, { method: 'POST', body: patch }),
   removeArtist: (id) => request(`/artists/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   refreshArtists: (id) => request('/artists/refresh', { method: 'POST', body: { id } }),
+  downloadOverview: () => request('/download-overview'),
+  prioritize: (id) => request('/collection/priority', { method: 'POST', body: { id } }),
+  retryFailed: () => request('/collection/retry', { method: 'POST' }),
+  artistSuggestions: () => request('/artists/suggestions'),
+  addArtistsById: (items, top, radio) => request('/artists/by-id', { method: 'POST', body: { items, top, radio } }),
   runSync: (id) => request(`/sync/${encodeURIComponent(id)}/run`, { method: 'POST' }),
   health: () => request('/health'),
 };

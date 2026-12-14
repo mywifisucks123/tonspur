@@ -191,6 +191,36 @@ async function work() {
   if (Object.values(list).some((a) => a.status === 'waiting')) work().catch(() => {});
 }
 
+/**
+ * Vorschläge: ähnliche Künstler deiner Favoriten bei Deezer. Wer bei mehreren deiner Künstler
+ * als ähnlich gilt, steht oben; bei Gleichstand der mit mehr Fans.
+ */
+export async function suggestions(limit = 40) {
+  const mine = new Set(Object.keys(list));
+  const score = new Map();
+  for (const [id, a] of Object.entries(list)) {
+    for (const r of await deezer.relatedArtists(id, 20).catch(() => [])) {
+      if (mine.has(r.id)) continue;
+      const s = score.get(r.id) ?? { id: r.id, name: r.name, picture: r.pictureSmall ?? r.picture, fans: r.fans ?? 0, because: [] };
+      s.because.push(a.name);
+      score.set(r.id, s);
+    }
+  }
+  return [...score.values()].sort((x, y) => y.because.length - x.because.length || y.fans - x.fans).slice(0, limit);
+}
+
+/** Vorgeschlagene Künstler direkt per Deezer-ID übernehmen (ohne Namenssuche). */
+export async function addById(items, { top = 25, radio = false } = {}) {
+  if (!SIZES.includes(Number(top))) throw new HttpError(400, `Anzahl: ${SIZES.join(', ')}`);
+  for (const it of items ?? []) {
+    if (!it?.id || !it?.name) continue;
+    list[it.id] = { ...list[it.id], name: it.name, picture: it.picture ?? null, top: Number(top), radio: Boolean(radio), status: 'waiting', asked: it.name };
+  }
+  await save();
+  work().catch((err) => log('künstler', err.message));
+  return status();
+}
+
 export function status() {
   const syncs = new Map(sync.status().map((s) => [s.id, s.result]));
   const artists = Object.entries(list)

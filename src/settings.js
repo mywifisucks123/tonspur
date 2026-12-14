@@ -12,6 +12,8 @@ const defaults = () => ({
   ntfy: { url: config.ntfyUrl },
   // Wer neue Playlists sieht: 'all' = alle Jellyfin-Nutzer, 'me' = nur du (freigeben dann einzeln)
   sharing: { default: 'all' },
+  // Bis wann Deezer Premium läuft (für die Restdauer-Anzeige), 'JJJJ-MM-TT' oder leer
+  premiumUntil: '',
 });
 
 let data = defaults();
@@ -23,6 +25,7 @@ export async function init() {
     cleanup: { ...d.cleanup, ...saved.cleanup },
     ntfy: { ...d.ntfy, ...saved.ntfy },
     sharing: { ...d.sharing, ...saved.sharing },
+    premiumUntil: saved.premiumUntil ?? '',
   };
 }
 
@@ -37,6 +40,11 @@ export async function update(patch = {}) {
       if (!Number.isInteger(n) || n < 7 || n > 365) throw new HttpError(400, 'Tage: 7 bis 365');
       data.cleanup.days = n;
     }
+  }
+  if (patch.premiumUntil !== undefined) {
+    const v = String(patch.premiumUntil ?? '').trim();
+    if (v && !/^\d{4}-\d{2}-\d{2}$/.test(v)) throw new HttpError(400, 'Datum im Format JJJJ-MM-TT');
+    data.premiumUntil = v;
   }
   if (patch.sharing) {
     if (!['all', 'me'].includes(patch.sharing.default)) throw new HttpError(400, "sharing.default: 'all' oder 'me'");

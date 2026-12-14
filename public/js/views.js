@@ -651,7 +651,12 @@ export function libraryView(initialTab, message) {
           : emptyState('Noch nichts auf dem Mac Mini', 'Songs, die du hörst oder likest, landen automatisch hier.');
       } else if (tab === 'downloads') {
         await renderDownloads();
-        timer = setInterval(() => renderDownloads().catch(() => {}), 3000);
+        timer = setInterval(() => {
+          // Nicht neu zeichnen, während du etwas einstellst
+          const a = document.activeElement;
+          if (body.contains(a) && /^(INPUT|SELECT)$/.test(a.tagName)) return;
+          renderDownloads().catch(() => {});
+        }, 5000);
       } else if (tab === 'status') {
         body.innerHTML = skeleton(3);
         const h = await api.health();
@@ -720,29 +725,75 @@ export function libraryView(initialTab, message) {
         );
   }
 
+  // --- Downloads: was wartet, was läuft, wie lange noch ---------------------------
   async function renderDownloads() {
-    const jobs = await api.downloads();
+    const o = await api.downloadOverview();
     if (tab !== 'downloads') return;
-    if (!jobs.length) {
-      body.innerHTML = html`<div class="empty">${icons.download}<h3>Keine Downloads</h3><p>Sobald du einen Song ein paar Sekunden hörst oder likest, erscheint er hier.</p></div>`;
-      return;
+    const failedOpen = body.querySelector('.dl-failed')?.open;
+    const fmtDate = (d) => new Date(`${d}T12:00:00`).toLocaleDateString('de-DE', { weekday: 'short', day: '2-digit', month: '2-digit' });
+    const daysLeft = o.premiumUntil ? Math.ceil((new Date(`${o.premiumUntil}T23:59:59`) - Date.now()) / 86400000) : null;
+    // Reicht das Premium? Was in den verbleibenden Tagen noch geht
+    let premiumNote = '';
+    if (daysLeft !== null && o.queue) {
+      const capacity = Math.max(0, o.dailyLimit - o.today) + Math.max(0, daysLeft - 1) * o.dailyLimit;
+      premiumNote =
+        daysLeft < 0
+          ? '<p class="warn">Premium ist abgelaufen – geladen wird erst wieder in 320, wenn es erneuert ist.</p>'
+          : capacity >= o.queue
+            ? `<div class="panel-sub ok-text">Passt: bis zum Premium-Ende (${esc(fmtDate(o.premiumUntil))}) gehen noch ~${num(capacity)} Songs, ${num(o.queue)} warten.</div>`
+            : `<p class="warn">Bis zum Premium-Ende (${esc(fmtDate(o.premiumUntil))}) schaffst du bei ${num(o.dailyLimit)}/Tag noch ~${num(capacity)} von ${num(o.queue)} Songs. Wichtiges mit „Vorziehen“ nach vorn holen – oder das Tageslimit erhöhen (mehr Risiko für dein Deezer-Konto).</p>`;
     }
-    const label = { queued: 'Wartet', downloading: 'Lädt', done: 'Fertig', skipped: 'Vorhanden', failed: 'Fehler' };
-    body.innerHTML = html`<div class="actions"><button class="btn small" data-action="clear-downloads">Erledigte ausblenden</button></div>
-      <div class="list">${jobs
-        .map(
-          (j) => html`<div class="row" ${j.status === 'failed' ? `data-retry="${j.type}:${j.id}"` : ''}>
-          ${img(j.cover, 'row-art')}
-          <div class="row-meta">
-            <div class="row-title">${esc(j.title)}</div>
-            <div class="row-sub"><span>${esc([j.artist, j.type === 'album' ? 'Album' : null, j.error].filter(Boolean).join(' · '))}</span></div>
-            ${j.status === 'downloading' ? `<div class="job-bar"><span style="width:${j.progress}%"></span></div>` : ''}
-          </div>
-          <span class="job-status ${j.status}">${j.status === 'failed' ? 'Erneut' : label[j.status] ?? j.status}</span>
-        </div>`,
-        )
-        .join('')}</div>`;
+    const stat = (label, value, sub = '') => html`<div class="dl-stat"><div class="dl-num">${value}</div><div class="dl-label">${label}</div>${sub ? `<div class="dl-sub">${sub}</div>` : ''}</div>`;
+    const jobRow = (j) => html`<div class="row" ${j.status === 'failed' ? `data-retry="${j.type}:${j.id}"` : ''}>
+        ${img(j.cover, 'row-art')}
+        <div class="row-meta">
+          <div class="row-title">${esc(j.title)}</div>
+          <div class="row-sub"><span>${esc([j.artist, j.reason?.replace(/^Sammlung /, ''), j.error].filter(Boolean).join(' · '))}</span></div>
+          ${j.status === 'downloading' ? `<div class="job-bar"><span style="width:${j.progress}%"></span></div>` : ''}
+        </div>
+        <span class="job-status ${j.status}">${{ queued: 'Wartet', downloading: 'Lädt', done: 'Fertig', failed: 'Erneut' }[j.status] ?? j.status}</span>
+      </div>`;
+    const prio = new Set(o.priority);
+    body.innerHTML = html`<div class="panel">
+        <div class="dl-stats">
+          ${stat('warten noch', num(o.queue), o.queue ? `fertig ca. ${o.eta.days === 1 ? 'heute' : esc(fmtDate(o.eta.until))}` : 'nichts')}
+          ${stat('laufen gerade', num(o.activeCount), 'bei Deemix')}
+          ${stat('heute geladen', num(o.doneToday), `${num(o.today)} von ${num(o.dailyLimit)} gestartet`)}
+          ${stat('in der Bibliothek', o.library != null ? num(o.library) : '–', `${num(o.stats.done)} über Sammlung/Künstler`)}
+        </div>
+        ${o.paused ? '<p class="warn">Pausiert – unter Sammlung fortsetzen.</p>' : ''}
+        ${o.notice ? `<p class="warn">${esc(o.notice)}</p>` : ''}
+        ${premiumNote}
+        <div class="row-inline"><span class="dl-key">Premium bis</span><input type="date" data-premium-until value="${esc(o.premiumUntil ?? '')}"></div>
+        <div class="row-inline"><span class="dl-key">Pro Tag</span><select data-dl-limit>${[500, 1000, 1500, 2000].map((n) => `<option value="${n}" ${n === o.dailyLimit ? 'selected' : ''}>${num(n)} Songs</option>`).join('')}</select></div>
+        <div class="panel-sub">Qualität gerade: ${esc(o.quality?.name ?? '?')}</div>
+      </div>
+      ${
+        o.groups.length
+          ? html`<div class="col-group"><h2>Als Nächstes</h2></div>
+            <div class="col-list">${o.groups
+              .slice(0, 30)
+              .map(
+                (g, i) => html`<div class="art-row">
+                  <div class="col-name"><div>${esc(g.name)}</div><div class="col-status">${esc([g.kind, `${num(g.count)} Songs`, prio.has(g.id) ? 'vorgezogen' : null].filter(Boolean).join(' · '))}</div></div>
+                  ${i === 0 ? '<span class="muted">läuft</span>' : `<button class="chip" data-prioritize="${esc(g.id)}">Vorziehen</button>`}
+                </div>`,
+              )
+              .join('')}${o.groups.length > 30 ? `<div class="panel-sub" style="padding:10px 14px">… und ${o.groups.length - 30} weitere Listen</div>` : ''}</div>`
+          : ''
+      }
+      ${o.active.length ? html`<div class="col-group"><h2>Läuft gerade</h2></div><div class="list">${o.active.map(jobRow).join('')}</div>` : ''}
+      ${
+        o.failedCount
+          ? html`<div class="col-group"><h2>${num(o.failedCount)} fehlgeschlagen</h2><button class="chip" data-retry-failed>Alle erneut</button></div>
+            <details class="dl-failed"><summary>Anzeigen</summary><div class="list">${o.failed.map(jobRow).join('')}</div></details>`
+          : ''
+      }
+      ${o.recent.length ? html`<div class="col-group"><h2>Zuletzt fertig</h2><button class="chip" data-action="clear-downloads">Liste leeren</button></div><div class="list">${o.recent.map(jobRow).join('')}</div>` : ''}
+      ${!o.queue && !o.activeCount && !o.recent.length ? html`<div class="empty">${icons.download}<h3>Keine Downloads</h3><p>Sammlung, Künstler oder Playlists füllen die Warteschlange.</p></div>` : ''}`;
+    if (failedOpen) body.querySelector('.dl-failed')?.setAttribute('open', '');
   }
+
 
   function renderStatus(h) {
     const row = (name, s, okText) => html`<div class="status-item"><span class="dot ${s.ok ? 'ok' : 'bad'}"></span><span>${name}</span>
@@ -888,7 +939,7 @@ export function libraryView(initialTab, message) {
 
   const artistSummary = (st) => {
     const total = st.artists.reduce((n, a) => n + (a.count ?? a.top) + (a.radio ? a.radioCount ?? 100 : 0), 0);
-    return `${st.queued ? `${num(st.queued)} Songs warten auf den Download` : 'Alles eingereiht'} · insgesamt ~${num(total)} Songs (Doppelte werden nur einmal geladen)`;
+    return `${st.queued ? `${num(st.queued)} Songs warten noch` : 'Nichts mehr in der Warteschlange'} · zusammen ~${num(total)} Songs (Doppelte nur einmal) · Fortschritt unter Downloads`;
   };
 
   async function renderArtists() {
@@ -924,6 +975,37 @@ export function libraryView(initialTab, message) {
           : ''
       }`;
     body.artistState = st;
+    if (st.artists.length) renderArtistSuggestions().catch(() => {});
+  }
+
+  // Vorschläge: ähnliche Künstler, die bei mehreren deiner Favoriten auftauchen
+  async function renderArtistSuggestions() {
+    const box = document.createElement('div');
+    box.className = 'panel';
+    box.innerHTML = '<div class="panel-title">Vorschläge</div><div class="panel-sub">Suche ähnliche Künstler bei Deezer …</div>';
+    body.append(box);
+    const list = await api.artistSuggestions();
+    if (!box.isConnected) return;
+    if (!list.length) {
+      box.remove();
+      return;
+    }
+    box.innerHTML = html`<div class="panel-title">Vorschläge für dich</div>
+      <div class="panel-sub">Künstler, die Deezer bei deinen Favoriten als ähnlich führt – je öfter, desto weiter oben. Vorausgewählt: alle, die zu mindestens zwei deiner Künstler passen.</div>
+      <div class="sugg-list">${list
+        .map(
+          (a) => html`<label class="sugg-row">
+            <input type="checkbox" data-sugg-artist="${esc(a.id)}" ${a.because.length >= 2 ? 'checked' : ''}>
+            ${a.picture ? `<img src="${esc(a.picture)}" alt="" loading="lazy">` : ''}
+            <span class="col-name"><span>${esc(a.name)}</span><span class="col-status">ähnlich wie ${esc(a.because.slice(0, 3).join(', '))}${a.because.length > 3 ? ` +${a.because.length - 3}` : ''}</span></span>
+          </label>`,
+        )
+        .join('')}</div>
+      <div class="row-inline">Top
+        <select data-sugg-top>${[10, 25, 50].map((n) => `<option value="${n}" ${n === 25 ? 'selected' : ''}>${n} Songs</option>`).join('')}</select>
+        <label class="check"><input type="checkbox" data-sugg-radio> Radio</label></div>
+      <div class="row-buttons"><button class="btn small primary-red" data-sugg-add>Ausgewählte hinzufügen</button></div>`;
+    box.suggestions = list;
   }
 
   async function refreshArtists() {
@@ -1037,9 +1119,8 @@ export function libraryView(initialTab, message) {
 
   function colSummary(st) {
     const selected = [...body.querySelectorAll('[data-col-size]')].reduce((sum, el) => sum + Number(el.value), 0);
-    const days = Math.ceil(st.queue / Math.max(1, st.dailyLimit));
     return html`<div class="panel-sub">Ausgewählt: ${num(selected)} Songs ≈ ${gb(selected * st.mbPerSong * 1e6)}${st.disk ? ` · frei: ${gb(st.disk.free)}` : ''} (Songs, die in mehreren Kategorien stehen, werden nur einmal geladen)</div>
-      <div class="panel-sub">${st.queue ? `Warteschlange: ${num(st.queue)} · heute ${num(st.today)} von ${num(st.dailyLimit)} · noch etwa ${days} ${days === 1 ? 'Tag' : 'Tage'}` : st.queuedTotal ? `Alle ${num(st.queuedTotal)} Songs eingereiht.` : 'Noch nichts ausgewählt.'}${st.failed ? ` · ${num(st.failed)} fehlgeschlagen` : ''}${st.paused ? ' · pausiert' : ''}</div>
+      <div class="panel-sub">${st.queue ? `${num(st.queue)} Songs warten noch` : 'Nichts mehr in der Warteschlange'}${st.paused ? ' · pausiert' : ''} – Fortschritt, Restdauer und Vorziehen unter <a href="#/library/downloads">Downloads</a></div>
       ${st.notice ? `<p class="warn">${esc(st.notice)}</p>` : ''}`;
   }
 
@@ -1190,6 +1271,14 @@ export function libraryView(initialTab, message) {
         await api.saveSettings({ cleanup: { enabled: t.checked } });
         toast(t.checked ? 'Aufräumen an – läuft einmal am Tag' : 'Aufräumen aus');
         render();
+      } else if (t.matches('[data-premium-until]')) {
+        await api.saveSettings({ premiumUntil: t.value });
+        toast('Gespeichert');
+        render();
+      } else if (t.matches('[data-dl-limit]')) {
+        await api.setCollection({ dailyLimit: Number(t.value) });
+        toast(`Tageslimit: ${t.value}`);
+        render();
       } else if (t.matches('[data-artist-size]')) {
         await api.updateArtist(t.dataset.artistSize, { top: Number(t.value) });
         toast('Wird neu zusammengestellt');
@@ -1290,6 +1379,18 @@ export function libraryView(initialTab, message) {
           el.disabled = false;
           el.textContent = 'Hinzufügen';
         });
+    } else if ((el = t.closest('[data-sugg-add]'))) {
+      const box = el.closest('.panel');
+      const picked = new Set([...box.querySelectorAll('[data-sugg-artist]:checked')].map((c) => c.dataset.suggArtist));
+      const items = box.suggestions.filter((a) => picked.has(a.id)).map(({ id, name, picture }) => ({ id, name, picture }));
+      if (!items.length) return toast('Nichts ausgewählt');
+      const top = Number(box.querySelector('[data-sugg-top]').value);
+      const radio = box.querySelector('[data-sugg-radio]').checked;
+      act(el, () => api.addArtistsById(items, top, radio), `${items.length} Künstler hinzugefügt`);
+    } else if ((el = t.closest('[data-prioritize]'))) {
+      act(el, () => api.prioritize(el.dataset.prioritize), 'Vorgezogen – kommt als Nächstes dran');
+    } else if ((el = t.closest('[data-retry-failed]'))) {
+      act(el, () => api.retryFailed(), 'Fehlgeschlagene werden erneut versucht');
     } else if ((el = t.closest('[data-artist-radio-toggle]'))) {
       const a = body.artistState.artists.find((x) => x.id === el.dataset.artistRadioToggle);
       act(el, () => api.updateArtist(a.id, { radio: !a.radio }), a.radio ? 'Radio aus' : 'Radio wird zusammengestellt');

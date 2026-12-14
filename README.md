@@ -88,6 +88,12 @@ Wie bei Spotify: Auf der Playlist-Seite „Synchronisieren“ (oder der Download
 
 Namen einfügen (einer pro Zeile, Aufzählungszeichen egal), Top 10/25/50/100 wählen. Tonspur sucht jeden Künstler bei Deezer (exakter Name mit den meisten Fans, sonst bester Treffer – abweichende werden zum Prüfen angezeigt), lädt seine Top-Songs als „Top: Name“ und auf Wunsch „Radio: Name“: Deezers Künstler-Radio plus die Top-5 von bis zu zehn ähnlichen Künstlern, abwechselnd gemischt, bis 100 Songs. Geladen wird vorrangig über die Sammlungs-Warteschlange (MP3 320, Tageslimit, Künstler reihum). „alle ↻“ stellt im Premium-Monat neu zusammen.
 
+## Downloads (Bibliothek → Downloads)
+
+Übersicht über alles, was Sammlung, Künstler und Historie laden: wartet noch (mit voraussichtlichem Ende beim Tageslimit), läuft bei Deemix, heute geladen, Bibliotheksgröße. „Premium bis“ eintragen → Tonspur sagt, ob die Warteschlange bis dahin durchläuft. „Als Nächstes“ zeigt die Warteschlange nach Listen; „Vorziehen“ holt eine Liste komplett nach vorn. Fehlgeschlagene lassen sich gesammelt erneut versuchen.
+
+Unter Künstler schlägt Tonspur zusätzlich ähnliche Künstler vor (bei Deezer als ähnlich geführt, sortiert nach Anzahl deiner Favoriten, zu denen sie passen).
+
 ## Spotify-Hörhistorie (Bibliothek → Spotify)
 
 Auf spotify.com/account/privacy den „Erweiterten Streamingverlauf“ anfordern (dauert bis zu 30 Tage), die ZIP hochladen und „ab X-mal gehört“ wählen. Tonspur zählt Wiedergaben ab 30 Sekunden, gleicht mit Deezer ab und legt „Meistgehört (Spotify)“ und „Wiederentdecken (Spotify)“ (seit 2 Jahren nicht gehört) an. Geladen wird vor der Sammlung in MP3 320; was Deezer nicht hat, kommt von YouTube.

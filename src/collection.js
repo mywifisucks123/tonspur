@@ -155,6 +155,11 @@ let collecting = false;
 let pumping = false;
 
 const save = () => writeJson(FILE, state).catch((err) => log('sammlung', err.message));
+let saveTimer = null;
+const saveSoon = () => {
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(save, 2000);
+};
 const today = () => new Date().toISOString().slice(0, 10);
 
 export async function init() {
@@ -167,6 +172,17 @@ export async function init() {
   });
   if (outdated) setTimeout(() => collectMissing().catch(() => {}), 20 * 1000);
   setInterval(() => pump().catch((err) => log('sammlung', err.message)), PUMP_MS);
+  // Fertige und fehlgeschlagene Sammlungs-Downloads zählen (die Download-Liste hält nur die letzten 300)
+  downloads.events.on('finished', (job) => {
+    if (!job.reason?.startsWith('Sammlung')) return;
+    if (state.day !== today()) Object.assign(state, { day: today(), today: 0, doneToday: 0 });
+    state.stats ??= { done: 0, failed: 0 };
+    if (job.status === 'done') {
+      state.stats.done++;
+      state.doneToday = (state.doneToday ?? 0) + 1;
+    } else if (job.status === 'failed') state.stats.failed++;
+    saveSoon();
+  });
   // Alte Warteschlange (vor dem Reihum-Mischen) einmal neu ordnen
   if (state.queue.length) setTimeout(() => rebuildQueue().catch((err) => log('sammlung', err.message)), 30 * 1000);
 }
@@ -290,6 +306,11 @@ async function rebuildQueue() {
     if (job && job.status !== 'failed') return; // läuft schon oder ist fertig
     queue.push({ id: t.id, cat: catId });
   };
+  // "Vorgezogene" Listen ganz nach vorn, in der gewählten Reihenfolge, jeweils komplett
+  for (const pid of state.priority ?? []) {
+    const l = lists.find((x) => x.catId === pid);
+    if (l) for (const t of l.tracks) push(t, l.catId);
+  }
   // Vorrangige Listen (Historie, Künstler) reihum: Platz 1 jeder Liste, dann Platz 2 …
   const firsts = lists.filter((l) => l.first);
   const longestFirst = Math.max(0, ...firsts.map((l) => l.tracks.length));
@@ -313,7 +334,7 @@ async function pump() {
   if (pumping || state.paused || !state.queue.length) return;
   pumping = true;
   try {
-    if (state.day !== today()) Object.assign(state, { day: today(), today: 0 });
+    if (state.day !== today()) Object.assign(state, { day: today(), today: 0, doneToday: 0 });
     if (deemix.quality().bitrate < 3) {
       state.notice = 'Deemix lädt gerade nur MP3 128 (Premium abgelaufen?) – die Sammlung wartet, bis wieder 320 geht. Nach neuem Premium Tonspur neu starten.';
       return;
@@ -396,6 +417,71 @@ export async function status() {
     disk: await disk(),
     mbPerSong: MB_PER_SONG,
   };
+}
+
+// --- Download-Übersicht --------------------------------------------------------------
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+function groupName(id) {
+  if (byId.has(id)) return { name: byId.get(id).name, kind: 'Sammlung' };
+  if (state.extra?.[id]) return { name: state.extra[id], kind: id.startsWith('hist-') ? 'Historie' : id.startsWith('radio-') ? 'Radio' : 'Künstler' };
+  return { name: id, kind: '' };
+}
+
+/** Alles, was der Downloads-Tab braucht: Warteschlange nach Listen, laufend, fehlgeschlagen, Restdauer. */
+export async function overview() {
+  const jobs = downloads.list();
+  const active = jobs.filter((j) => ['queued', 'downloading'].includes(j.status));
+  const failed = jobs.filter((j) => j.status === 'failed');
+  const groups = new Map();
+  state.queue.forEach((q, i) => {
+    const g = groups.get(q.cat) ?? { id: q.cat, ...groupName(q.cat), count: 0, first: i };
+    g.count++;
+    groups.set(q.cat, g);
+  });
+  const remaining = state.queue.length + active.filter((j) => j.reason?.startsWith('Sammlung')).length;
+  // Restdauer: heute noch (Limit − schon heute), danach volle Tage
+  const leftToday = Math.max(0, state.dailyLimit - (state.day === today() ? state.today : 0));
+  const afterToday = Math.max(0, state.queue.length - leftToday);
+  const days = state.queue.length ? 1 + Math.ceil(afterToday / Math.max(1, state.dailyLimit)) : 0;
+  const until = state.queue.length ? new Date(Date.now() + (days - 1) * DAY_MS).toISOString().slice(0, 10) : null;
+  const index = await jellyfin.trackIndex({ maxAge: 5 * 60 * 1000 }).catch(() => null);
+  return {
+    library: index?.size ?? null,
+    queue: state.queue.length,
+    remaining,
+    groups: [...groups.values()].sort((a, b) => a.first - b.first),
+    active: active.slice(0, 40),
+    activeCount: active.length,
+    failed: failed.slice(0, 200),
+    failedCount: failed.length,
+    recent: jobs.filter((j) => j.status === 'done').slice(0, 25),
+    today: state.day === today() ? state.today : 0,
+    doneToday: state.day === today() ? state.doneToday ?? 0 : 0,
+    dailyLimit: state.dailyLimit,
+    paused: state.paused,
+    notice: state.notice,
+    quality: deemix.quality(),
+    stats: state.stats ?? { done: 0, failed: 0 },
+    eta: { days, until },
+    priority: state.priority ?? [],
+  };
+}
+
+/** Liste nach vorn holen (bleibt vorn, bis sie durch ist). */
+export async function prioritize(id) {
+  state.priority = [id, ...(state.priority ?? []).filter((x) => x !== id)].slice(0, 20);
+  await save();
+  await rebuildQueue();
+  return overview();
+}
+
+/** Fehlgeschlagene erneut versuchen: Warteschlange neu bilden (fehlgeschlagene kommen wieder rein). */
+export async function retryFailed() {
+  await rebuildQueue();
+  pump().catch(() => {});
+  return overview();
 }
 
 /** Weitere Liste (Import-ID) vorrangig über die Warteschlange laden, z. B. die Spotify-Historie. */

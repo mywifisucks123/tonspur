@@ -224,10 +224,17 @@ api.post('/history/apply', (req, res) => res.json(history.apply(req.body?.minPla
 
 // Künstler: Top-Songs und Radio-Playlists
 api.get('/artists', (_req, res) => res.json(artists.status()));
+api.get('/artists/suggestions', async (_req, res) => res.json(await artists.suggestions()));
+api.post('/artists/by-id', async (req, res) => res.json(await artists.addById(req.body?.items, req.body ?? {})));
 api.post('/artists', async (req, res) => res.json(await artists.add(req.body?.names, req.body ?? {})));
 api.post('/artists/refresh', async (req, res) => res.json(await artists.refresh(req.body?.id ?? 'all')));
 api.post('/artists/:id', async (req, res) => res.json(await artists.update(req.params.id, req.body ?? {})));
 api.delete('/artists/:id', async (req, res) => res.json(await artists.remove(req.params.id)));
+
+// Download-Übersicht
+api.get('/download-overview', async (_req, res) => res.json({ ...(await collection.overview()), premiumUntil: settings.get().premiumUntil }));
+api.post('/collection/priority', async (req, res) => res.json(await collection.prioritize(String(req.body?.id ?? ''))));
+api.post('/collection/retry', async (_req, res) => res.json(await collection.retryFailed()));
 
 api.get('/collection', async (_req, res) => res.json(await collection.status()));
 api.post('/collection', async (req, res) => res.json(await collection.update(req.body ?? {})));
