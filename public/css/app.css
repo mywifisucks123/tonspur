@@ -306,6 +306,7 @@ svg { display: block; }
 .share-row { padding: 10px 14px; border-bottom: 0.5px solid var(--sep); }
 .share-row:last-child { border-bottom: 0; }
 .warn-panel { border-color: rgba(255, 159, 10, 0.5); }
+.chip-group { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
 .dl-stats { display: grid; grid-template-columns: 1fr 1fr; gap: 14px 10px; }
 .dl-num { font-size: 26px; font-weight: 700; letter-spacing: -0.5px; }
 .dl-label { font-size: 13px; color: var(--text-2); }

@@ -6,6 +6,7 @@ import * as collection from './collection.js';
 import { config } from './config.js';
 import * as deezer from './deezer.js';
 import * as imports from './imports.js';
+import * as jellyfin from './jellyfin.js';
 import { cleanTitle } from './spotify.js';
 import * as sync from './sync.js';
 import { HttpError, log, norm, readJson, writeJson } from './util.js';
@@ -75,6 +76,33 @@ export async function update(id, { top, radio } = {}) {
   await save();
   work().catch((err) => log('künstler', err.message));
   return status();
+}
+
+/**
+ * Radio bei allen Künstlern aus: Radio-Songs raus aus der Warteschlange, Sync beenden und auf
+ * Wunsch die Radio-Playlists in Jellyfin löschen. Top-Songs und schon geladene Songs bleiben.
+ */
+export async function radioOffAll({ deletePlaylists = false } = {}) {
+  const changes = {};
+  let deleted = 0;
+  for (const [id, a] of Object.entries(list)) {
+    if (!a.radio && !a.radioCount) continue;
+    a.radio = false;
+    a.radioCount = 0;
+    const s = sync.get(radioId(id));
+    if (deletePlaylists && s?.jellyfinId) {
+      await jellyfin
+        .deletePlaylist(s.jellyfinId)
+        .then(() => deleted++)
+        .catch((err) => log('künstler', `Radio-Playlist ${a.name}: ${err.message}`));
+    }
+    await sync.setCollection(radioId(id), false);
+    changes[radioId(id)] = null;
+  }
+  await save();
+  await collection.setExtras(changes);
+  log('künstler', `Radio überall aus (${Object.keys(changes).length} Künstler, ${deleted} Playlists gelöscht)`);
+  return { ...status(), radioOff: Object.keys(changes).length, deleted };
 }
 
 /** Entfernen: Warteschlange leeren, Sync beenden. Playlists in Jellyfin und geladene Songs bleiben. */
@@ -165,6 +193,8 @@ async function work() {
         a.count = top.length;
         if (a.radio) {
           const mix = await radioMix(id);
+          // Während des Zusammenstellens ausgeschaltet? Dann nichts anlegen.
+          if (!list[id]?.radio) throw Object.assign(new Error('Radio ausgeschaltet'), { radioOff: true });
           await imports.save(asImport(radioId(id), `Radio: ${a.name}`, mix, cover));
           await sync.setCollection(radioId(id), mix.length > 0);
           extras[radioId(id)] = `Radio ${a.name}`;
@@ -177,6 +207,11 @@ async function work() {
         Object.assign(a, { status: 'ready', error: null, at: Date.now() });
         log('künstler', `${a.name}: ${top.length} Top-Songs${a.radio ? `, Radio ${a.radioCount}` : ''}`);
       } catch (err) {
+        if (err.radioOff) {
+          Object.assign(a, { status: 'ready', error: null, radioCount: 0, at: Date.now() });
+          await save();
+          continue;
+        }
         Object.assign(a, { status: 'error', error: err.message, at: Date.now() });
         log('künstler', `${a.name}: ${err.message}`);
       }

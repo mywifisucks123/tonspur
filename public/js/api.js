@@ -106,6 +106,7 @@ export const api = {
   downloadOverview: () => request('/download-overview'),
   prioritize: (id) => request('/collection/priority', { method: 'POST', body: { id } }),
   retryFailed: () => request('/collection/retry', { method: 'POST' }),
+  radioOffAll: (deletePlaylists) => request('/artists/radio-off', { method: 'POST', body: { deletePlaylists } }),
   artistSuggestions: () => request('/artists/suggestions'),
   addArtistsById: (items, top, radio) => request('/artists/by-id', { method: 'POST', body: { items, top, radio } }),
   runSync: (id) => request(`/sync/${encodeURIComponent(id)}/run`, { method: 'POST' }),

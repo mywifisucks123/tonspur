@@ -225,6 +225,7 @@ api.post('/history/apply', (req, res) => res.json(history.apply(req.body?.minPla
 // Künstler: Top-Songs und Radio-Playlists
 api.get('/artists', (_req, res) => res.json(artists.status()));
 api.get('/artists/suggestions', async (_req, res) => res.json(await artists.suggestions()));
+api.post('/artists/radio-off', async (req, res) => res.json(await artists.radioOffAll({ deletePlaylists: Boolean(req.body?.deletePlaylists) })));
 api.post('/artists/by-id', async (req, res) => res.json(await artists.addById(req.body?.items, req.body ?? {})));
 api.post('/artists', async (req, res) => res.json(await artists.add(req.body?.names, req.body ?? {})));
 api.post('/artists/refresh', async (req, res) => res.json(await artists.refresh(req.body?.id ?? 'all')));

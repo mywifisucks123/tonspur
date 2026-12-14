@@ -962,7 +962,8 @@ export function libraryView(initialTab, message) {
       ${
         st.artists.length
           ? html`<div class="col-group"><h2>${num(st.artists.length)} Künstler</h2>
-              <button class="chip" data-artist-refresh="all" title="Top-Songs und Radio neu zusammenstellen">alle ↻</button></div>
+              <span class="chip-group">${st.artists.some((a) => a.radio) ? '<button class="chip" data-radio-off-all>Radio überall aus</button>' : ''}
+              <button class="chip" data-artist-refresh="all" title="Top-Songs und Radio neu zusammenstellen">alle ↻</button></span></div>
             <div class="panel-sub" style="margin: 0 var(--gutter) 8px" data-artist-summary>${esc(artistSummary(st))}</div>
             <div class="col-list">${st.artists
               .map(
@@ -1390,6 +1391,10 @@ export function libraryView(initialTab, message) {
       const top = Number(box.querySelector('[data-sugg-top]').value);
       const radio = box.querySelector('[data-sugg-radio]').checked;
       act(el, () => api.addArtistsById(items, top, radio), `${items.length} Künstler hinzugefügt`);
+    } else if ((el = t.closest('[data-radio-off-all]'))) {
+      if (!confirm('Radio bei allen Künstlern ausschalten? Noch nicht geladene Radio-Songs werden nicht mehr geladen. Top-Songs bleiben.')) return;
+      const del = confirm('Die schon angelegten Radio-Playlists auch in Jellyfin löschen?\n\nOK = löschen, Abbrechen = behalten. Die Songs bleiben in jedem Fall.');
+      act(el, () => api.radioOffAll(del), (r) => `Radio bei ${r.radioOff} Künstlern aus${del ? `, ${r.deleted} Playlists gelöscht` : ''}`);
     } else if ((el = t.closest('[data-prioritize]'))) {
       act(el, () => api.prioritize(el.dataset.prioritize), 'Vorgezogen – kommt als Nächstes dran');
     } else if ((el = t.closest('[data-retry-failed]'))) {
