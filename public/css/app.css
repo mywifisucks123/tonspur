@@ -338,6 +338,8 @@ svg { display: block; }
 .share-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 .chip { padding: 6px 12px; border-radius: 999px; background: var(--surface-2); color: var(--text-2); font-size: 13px; font-weight: 600; }
 .chip.on { background: var(--accent); color: #fff; }
+.chip.self { border: 1px solid var(--surface-3); }
+.hidden-badge { color: #ff9f0a; }
 .chip.implied { background: var(--surface-3); color: var(--text); }
 .btn.upload { cursor: pointer; }
 .panel .btn.primary-red { background: var(--accent); color: #fff; }

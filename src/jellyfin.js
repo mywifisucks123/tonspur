@@ -1,8 +1,9 @@
 // Jellyfin: Bibliothek durchsuchen, Songs streamen, Scan anstoßen.
+import { randomBytes } from 'node:crypto';
 import path from 'node:path';
 import { config } from './config.js';
 import { exists } from './media.js';
-import { HttpError, TtlCache, log, norm } from './util.js';
+import { HttpError, TtlCache, log, norm, readJson, writeJson } from './util.js';
 
 const { url: BASE, apiKey } = config.jellyfin;
 const cache = new TtlCache(60 * 1000, 500);
@@ -15,12 +16,12 @@ export function authHeaders() {
   };
 }
 
-async function jf(path, { method = 'GET', timeout = 8000, body } = {}) {
+async function jf(path, { method = 'GET', timeout = 8000, body, token } = {}) {
   if (!apiKey) throw new HttpError(503, 'JELLYFIN_API_KEY fehlt');
   const res = await fetch(BASE + path, {
     method,
     headers: {
-      ...authHeaders(),
+      ...(token ? tokenHeaders(token) : authHeaders()),
       Accept: 'application/json',
       ...(body ? { 'Content-Type': 'application/json' } : {}),
     },
@@ -247,6 +248,84 @@ export async function refreshItem(id) {
   );
 }
 
+// --- Hilfskonto für ausgeblendete Playlists -------------------------------------
+// Jellyfin zeigt dem Besitzer einer Playlist sie immer an. Soll eine Playlist für dich (den
+// Tonspur-Nutzer) unsichtbar sein, gehört sie einem versteckten Hilfskonto und wird nur für die
+// gewählten Nutzer freigegeben. Tonspur meldet sich dafür als dieses Konto an.
+
+const OWNER_FILE = path.join(config.dataDir, 'jellyfin-owner.json');
+/** @type {null | {id: string, name: string, password: string, token: string|null, hidden: string[]}} */
+let owner = null;
+let hiddenIds = new Set();
+
+const tokenHeaders = (token) => ({
+  Authorization: `MediaBrowser Client="Tonspur", Device="Tonspur", DeviceId="tonspur-playlist-owner", Version="1.0.0", Token="${token}"`,
+});
+
+export async function initOwner() {
+  owner = await readJson(OWNER_FILE, null);
+  hiddenIds = new Set(owner?.hidden ?? []);
+}
+const saveOwner = () => owner && writeJson(OWNER_FILE, { ...owner, hidden: [...hiddenIds] }).catch((err) => log('jellyfin', err.message));
+export const isHidden = (id) => hiddenIds.has(id);
+
+async function ownerLogin() {
+  const res = await fetch(`${BASE}/Users/AuthenticateByName`, {
+    method: 'POST',
+    headers: {
+      Authorization: 'MediaBrowser Client="Tonspur", Device="Tonspur", DeviceId="tonspur-playlist-owner", Version="1.0.0"',
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ Username: owner.name, Pw: owner.password }),
+    signal: AbortSignal.timeout(15000),
+  });
+  if (!res.ok) throw new HttpError(502, `Hilfskonto-Anmeldung fehlgeschlagen (${res.status})`);
+  owner.token = (await res.json()).AccessToken;
+  await saveOwner();
+}
+
+let ownerSetup = null;
+/** Hilfskonto anlegen bzw. übernehmen: versteckt, kein Admin, Zugriff auf die Musik. */
+export function ensureOwner() {
+  if (owner?.id && owner.token) return Promise.resolve(owner);
+  ownerSetup ??= (async () => {
+    const name = config.jellyfin.hiddenOwner;
+    const password = owner?.password ?? randomBytes(18).toString('base64url');
+    const list = (await jf('/Users')) ?? [];
+    let u = list.find((x) => x.Name.toLowerCase() === name.toLowerCase());
+    if (!u) {
+      u = await jf('/Users/New', { method: 'POST', body: { Name: name, Password: password } });
+      log('jellyfin', `Hilfskonto "${name}" angelegt`);
+    } else if (owner?.id !== u.Id || !owner?.password) {
+      // Konto gibt es schon, Passwort kennen wir nicht → neu setzen (als Admin erlaubt)
+      await jf(`/Users/${u.Id}/Password`, { method: 'POST', body: { CurrentPw: '', NewPw: password, ResetPassword: false } });
+    }
+    const full = await jf(`/Users/${u.Id}`);
+    await jf(`/Users/${u.Id}/Policy`, {
+      method: 'POST',
+      body: { ...full.Policy, IsHidden: true, IsAdministrator: false, EnableAllFolders: true, IsDisabled: false },
+    });
+    owner = { id: u.Id, name: u.Name ?? name, password, token: null, hidden: [...hiddenIds] };
+    await ownerLogin();
+    return owner;
+  })().finally(() => (ownerSetup = null));
+  return ownerSetup;
+}
+
+/** Anfrage im Namen des Besitzers der Playlist (Hilfskonto oder normaler API-Schlüssel). */
+async function pjf(id, path, opts = {}) {
+  if (!hiddenIds.has(id)) return jf(path, opts);
+  await ensureOwner();
+  try {
+    return await jf(path, { ...opts, token: owner.token });
+  } catch (err) {
+    if (err.status !== 502 || !/401/.test(err.message)) throw err;
+    await ownerLogin(); // Sitzung abgelaufen
+    return jf(path, { ...opts, token: owner.token });
+  }
+}
+const uidFor = async (id) => (hiddenIds.has(id) ? (await ensureOwner()).id : userId());
+
 // --- Playlists (erscheinen in jeder Jellyfin-App, z. B. Finamp) --------------
 
 /** Name der Playlist, oder null, wenn es sie nicht (mehr) gibt. */
@@ -256,12 +335,12 @@ export async function playlistName(id) {
 
 /** Name und Kennung des aktuellen Hauptbilds (ändert sich, sobald jemand ein anderes Bild setzt). */
 export async function playlistInfo(id) {
-  const uid = await userId();
+  const uid = await uidFor(id);
   // Wichtig: Fehler (Zeitüberschreitung, Jellyfin beschäftigt) NICHT als "gibt es nicht" werten –
   // sonst legt der Sync eine zweite Playlist an. Nur eine leere Antwort oder 404 heißt "weg".
   let res;
   try {
-    res = await jf(`/Items?userId=${uid}&Ids=${encodeURIComponent(id)}`, { timeout: 30000 });
+    res = await pjf(id, `/Items?userId=${uid}&Ids=${encodeURIComponent(id)}`, { timeout: 30000 });
   } catch (err) {
     if (err.status === 404) return null;
     throw err;
@@ -270,22 +349,36 @@ export async function playlistInfo(id) {
   return item ? { name: item.Name, imageTag: item.ImageTags?.Primary ?? null } : null;
 }
 
-/** Alle Playlists, die der Tonspur-Nutzer sieht (eigene, gesyncte, freigegebene). */
+/** Alle Playlists, die du siehst, plus die für dich ausgeblendeten des Hilfskontos. */
 export async function allPlaylists() {
   const uid = await userId();
-  const res = await jf(`/Items?userId=${uid}&Recursive=true&IncludeItemTypes=Playlist&Fields=ChildCount,DateCreated&SortBy=SortName`, { timeout: 15000 });
-  return (res?.Items ?? []).map((i) => ({ id: i.Id, name: i.Name, count: i.ChildCount ?? null, imageTag: i.ImageTags?.Primary ?? null }));
+  const q = `Recursive=true&IncludeItemTypes=Playlist&Fields=ChildCount,DateCreated&SortBy=SortName`;
+  const mine = await jf(`/Items?userId=${uid}&${q}`, { timeout: 15000 });
+  const items = new Map((mine?.Items ?? []).map((i) => [i.Id, i]));
+  if (owner?.id && hiddenIds.size) {
+    await ensureOwner();
+    const theirs = await jf(`/Items?userId=${owner.id}&${q}`, { timeout: 15000, token: owner.token }).catch(() => null);
+    for (const i of theirs?.Items ?? []) if (hiddenIds.has(i.Id) && !items.has(i.Id)) items.set(i.Id, i);
+  }
+  return [...items.values()]
+    .map((i) => ({ id: i.Id, name: i.Name, count: i.ChildCount ?? null, imageTag: i.ImageTags?.Primary ?? null, hidden: hiddenIds.has(i.Id) }))
+    .sort((a, b) => a.name.localeCompare(b.name, 'de'));
 }
 
 /** Aktuelle Freigabe laut Jellyfin (10.9+), oder null, wenn die Version das nicht kann. */
 export async function playlistShare(id) {
-  const p = await jf(`/Playlists/${encodeURIComponent(id)}`).catch(() => null);
+  const p = await pjf(id, `/Playlists/${encodeURIComponent(id)}`).catch(() => null);
   if (!p) return null;
-  return p.OpenAccess ? { public: true } : { public: false, users: (p.Shares ?? []).map((s) => s.UserId) };
+  const self = await userId();
+  const shared = (p.Shares ?? []).map((s) => s.UserId);
+  // Bei eigenen Playlists bist du Besitzer und siehst sie immer; beim Hilfskonto nur, wenn freigegeben
+  const hideSelf = hiddenIds.has(id) && !p.OpenAccess && !shared.includes(self);
+  return p.OpenAccess ? { public: true } : { public: false, users: shared.filter((u) => u !== self), hideSelf };
 }
 
 export async function deletePlaylist(id) {
-  await jf(`/Items/${encodeURIComponent(id)}`, { method: 'DELETE', timeout: 15000 });
+  await pjf(id, `/Items/${encodeURIComponent(id)}`, { method: 'DELETE', timeout: 15000 });
+  if (hiddenIds.delete(id)) await saveOwner();
 }
 
 /** Hauptbild entfernen – Jellyfin erzeugt dann wieder sein eigenes (Collage aus den Songs). */
@@ -294,42 +387,98 @@ export async function deleteItemImage(id) {
 }
 export const playlistExists = async (id) => (await playlistName(id)) !== null;
 
-/** Alle Jellyfin-Nutzer außer dem, mit dem Tonspur arbeitet (der sieht seine Playlists immer). */
+/** Alle Jellyfin-Nutzer außer dem Hilfskonto; self = du (der Tonspur-Nutzer). */
 export async function users() {
   const [list, own] = await Promise.all([jf('/Users'), userId()]);
-  return (list ?? []).filter((u) => u.Id !== own).map((u) => ({ id: u.Id, name: u.Name, disabled: Boolean(u.Policy?.IsDisabled) }));
+  return (list ?? [])
+    .filter((u) => u.Id !== owner?.id && u.Name.toLowerCase() !== config.jellyfin.hiddenOwner.toLowerCase())
+    .map((u) => ({ id: u.Id, name: u.Name, self: u.Id === own, disabled: Boolean(u.Policy?.IsDisabled) }))
+    .sort((a, b) => Number(b.self) - Number(a.self));
 }
 
 /**
  * Freigabe als Jellyfin-Felder: share = { public: true } (alle Nutzer) oder
  * { public: false, users: [ids] } (nur diese Nutzer, nur lesen).
  */
-const shareFields = (share) => ({
-  IsPublic: share?.public !== false,
-  Users: share?.public === false ? (share.users ?? []).map((u) => ({ UserId: u, CanEdit: false })) : [],
-});
+async function shareFields(share, hiddenOwned) {
+  const self = await userId();
+  const users = share?.public === false ? (share.users ?? []).filter((u) => u !== self).map((u) => ({ UserId: u, CanEdit: false })) : [];
+  // Gehört die Playlist dem Hilfskonto, bekommst du sie (zum Bearbeiten) freigegeben – außer ausgeblendet
+  if (hiddenOwned && !(share?.public === false && share.hideSelf)) users.push({ UserId: self, CanEdit: true });
+  return { IsPublic: share?.public !== false, Users: users };
+}
 
 /** Playlist umbenennen und/oder Freigabe setzen (Jellyfin 10.9+). */
 export async function updatePlaylist(id, { name, share } = {}) {
   const body = {};
   if (name) body.Name = name;
-  if (share) Object.assign(body, shareFields(share));
-  await jf(`/Playlists/${encodeURIComponent(id)}`, { method: 'POST', body, timeout: 15000 });
+  if (share) Object.assign(body, await shareFields(share, hiddenIds.has(id)));
+  await pjf(id, `/Playlists/${encodeURIComponent(id)}`, { method: 'POST', body, timeout: 15000 });
+}
+
+/**
+ * Freigabe anwenden. Soll die Playlist für dich ausgeblendet sein, gehört sie aber noch dir,
+ * wird sie unter dem Hilfskonto neu angelegt (gleicher Name, Songs, Bild) und die alte gelöscht.
+ * Liefert die (ggf. neue) Playlist-ID.
+ */
+export async function applyShare(id, share) {
+  let target = id;
+  if (share?.public === false && share.hideSelf && !hiddenIds.has(id)) target = await moveToOwner(id);
+  await updatePlaylist(target, { share });
+  return target;
+}
+
+async function moveToOwner(id) {
+  await ensureOwner();
+  const info = await playlistInfo(id);
+  if (!info) throw new HttpError(404, 'Playlist nicht gefunden');
+  const entries = await playlistEntries(id);
+  let image = null;
+  if (info.imageTag) {
+    const res = await fetch(`${BASE}/Items/${encodeURIComponent(id)}/Images/Primary`, { headers: authHeaders(), signal: AbortSignal.timeout(20000) }).catch(() => null);
+    if (res?.ok) image = { type: (res.headers.get('content-type') || 'image/jpeg').split(';')[0], data: Buffer.from(await res.arrayBuffer()).toString('base64') };
+  }
+  const created = await jf('/Playlists', {
+    method: 'POST',
+    token: owner.token,
+    body: { Name: info.name, Ids: entries.map((e) => e.itemId), UserId: owner.id, MediaType: 'Audio', IsPublic: false, Users: [] },
+    timeout: 60000,
+  });
+  hiddenIds.add(created.Id);
+  await saveOwner();
+  if (image) {
+    await fetch(`${BASE}/Items/${encodeURIComponent(created.Id)}/Images/Primary`, {
+      method: 'POST',
+      headers: { ...authHeaders(), 'Content-Type': image.type },
+      body: image.data,
+      signal: AbortSignal.timeout(20000),
+    }).catch((err) => log('jellyfin', `Bild übertragen: ${err.message}`));
+  }
+  await jf(`/Items/${encodeURIComponent(id)}`, { method: 'DELETE', timeout: 15000 });
+  log('jellyfin', `Playlist "${info.name}" ans Hilfskonto übergeben (für dich ausgeblendet)`);
+  return created.Id;
 }
 
 async function playlistEntries(id) {
-  const uid = await userId();
-  const res = await jf(`/Playlists/${encodeURIComponent(id)}/Items?userId=${uid}`);
+  const uid = await uidFor(id);
+  const res = await pjf(id, `/Playlists/${encodeURIComponent(id)}/Items?userId=${uid}`);
   return (res?.Items ?? []).map((i) => ({ itemId: i.Id, entryId: i.PlaylistItemId }));
 }
 
 export async function createPlaylist(name, ids, share) {
-  const uid = await userId();
+  // Für dich ausgeblendet → gleich unter dem Hilfskonto anlegen
+  const hide = share?.public === false && share.hideSelf;
+  const uid = hide ? (await ensureOwner()).id : await userId();
   const res = await jf('/Playlists', {
     method: 'POST',
-    body: { Name: name, Ids: ids, UserId: uid, MediaType: 'Audio', ...shareFields(share) },
+    body: { Name: name, Ids: ids, UserId: uid, MediaType: 'Audio', ...(await shareFields(share, hide)) },
     timeout: 30000,
+    token: hide ? owner.token : undefined,
   });
+  if (hide) {
+    hiddenIds.add(res.Id);
+    await saveOwner();
+  }
   log('jellyfin', `Playlist "${name}" angelegt (${ids.length} Titel)`);
   return res.Id;
 }
@@ -364,7 +513,7 @@ export async function setItemImage(id, imageUrl) {
 
 /** Inhalt einer Playlist exakt auf `ids` (in dieser Reihenfolge) setzen. Liefert true bei Änderung. */
 export async function setPlaylistItems(id, ids) {
-  const uid = await userId();
+  const uid = await uidFor(id);
   const current = await playlistEntries(id);
   if (current.length === ids.length && current.every((e, i) => e.itemId === ids[i])) return false;
   const pid = encodeURIComponent(id);
@@ -372,10 +521,10 @@ export async function setPlaylistItems(id, ids) {
   // Apps behalten sie also als dieselbe Playlist (inkl. Offline-Download).
   for (let i = 0; i < current.length; i += 100) {
     const entries = current.slice(i, i + 100).map((e) => e.entryId).join(',');
-    await jf(`/Playlists/${pid}/Items?entryIds=${entries}`, { method: 'DELETE', timeout: 30000 });
+    await pjf(id, `/Playlists/${pid}/Items?entryIds=${entries}`, { method: 'DELETE', timeout: 30000 });
   }
   for (let i = 0; i < ids.length; i += 100) {
-    await jf(`/Playlists/${pid}/Items?ids=${ids.slice(i, i + 100).join(',')}&userId=${uid}`, {
+    await pjf(id, `/Playlists/${pid}/Items?ids=${ids.slice(i, i + 100).join(',')}&userId=${uid}`, {
       method: 'POST',
       timeout: 30000,
     });
@@ -413,11 +562,10 @@ export async function audioItems() {
 
 /** IDs aller Songs, die in irgendeiner Jellyfin-Playlist stehen (auch selbst angelegte in Finamp). */
 export async function allPlaylistItemIds() {
-  const uid = await userId();
-  const res = await jf(`/Items?userId=${uid}&Recursive=true&IncludeItemTypes=Playlist`);
+  // Auch ausgeblendete Playlists zählen – ihre Songs darf das Aufräumen nicht löschen
   const out = new Set();
-  for (const p of res?.Items ?? []) {
-    for (const e of await playlistEntries(p.Id)) out.add(e.itemId);
+  for (const p of await allPlaylists()) {
+    for (const e of await playlistEntries(p.id)) out.add(e.itemId);
   }
   return out;
 }

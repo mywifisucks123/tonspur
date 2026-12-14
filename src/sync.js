@@ -226,17 +226,33 @@ const shareOf = (s) => s.share ?? { public: true };
 /** Voreinstellung – gilt nur für Playlists, die neu angelegt werden. */
 const defaultShare = () => (settings.get().sharing.default === 'me' ? { public: false, users: [] } : { public: true });
 
+/** Freigabe bereinigen: { public: true } oder { public: false, users: [andere Nutzer], hideSelf } */
+export async function cleanShare(share) {
+  if (share?.public !== false) return { public: true };
+  const all = await jellyfin.users();
+  const valid = new Set(all.filter((u) => !u.self).map((u) => u.id));
+  return { public: false, users: [...new Set(share.users ?? [])].filter((u) => valid.has(u)), hideSelf: Boolean(share.hideSelf) };
+}
+
 export async function setShare(id, share) {
-  if (!state[id]) throw new HttpError(404, 'Playlist wird nicht synchronisiert');
-  const users = new Set((await jellyfin.users()).map((u) => u.id));
-  const clean = share?.public === false ? { public: false, users: [...new Set(share.users ?? [])].filter((u) => users.has(u)) } : { public: true };
-  state[id].share = clean;
-  if (state[id].jellyfinId) {
-    await jellyfin.updatePlaylist(state[id].jellyfinId, { share: clean });
-    state[id].shareApplied = JSON.stringify(clean);
+  const s = state[id];
+  if (!s) throw new HttpError(404, 'Playlist wird nicht synchronisiert');
+  const clean = await cleanShare(share);
+  s.share = clean;
+  if (s.jellyfinId) {
+    const newId = await jellyfin.applyShare(s.jellyfinId, clean);
+    if (newId !== s.jellyfinId) movedTo(s, newId);
+    s.shareApplied = JSON.stringify(clean);
   }
   await save();
   return get(id);
+}
+
+/** Playlist wurde (fürs Ausblenden) unter dem Hilfskonto neu angelegt: neue ID übernehmen. */
+function movedTo(s, newId) {
+  s.jellyfinId = newId;
+  s.coverTag = null; // Bild wurde mitkopiert; beim nächsten Abgleich wird die neue Kennung übernommen
+  if (s.coverUrl && !s.coverLocked) s.coverMigrated = true;
 }
 
 /** Spotify neu lesen, Downloads anstoßen, Jellyfin-Playlist aktualisieren. */
@@ -418,8 +434,11 @@ async function buildOnce(id) {
     }
     if (s.shareApplied !== shareKey) {
       await jellyfin
-        .updatePlaylist(s.jellyfinId, { share })
-        .then(() => (s.shareApplied = shareKey))
+        .applyShare(s.jellyfinId, share)
+        .then((newId) => {
+          if (newId !== s.jellyfinId) movedTo(s, newId);
+          s.shareApplied = shareKey;
+        })
         .catch((err) => log('sync', `Freigabe: ${err.message}`));
     }
   }
@@ -439,8 +458,11 @@ async function applyCover(s, playlist) {
   try {
     const info = await jellyfin.playlistInfo(s.jellyfinId);
     if (!info) return;
-    // Playlists von vor dieser Version: Bild stammt von Tonspur, Kennung einmal übernehmen
-    if (s.coverUrl && !s.coverTag && info.imageTag) s.coverTag = info.imageTag;
+    // Playlists von vor dieser Version (oder gerade umgezogen): Bild stammt von Tonspur, Kennung übernehmen
+    if (s.coverUrl && !s.coverTag && info.imageTag) {
+      s.coverTag = info.imageTag;
+      delete s.coverMigrated;
+    }
     if (s.coverTag && info.imageTag && info.imageTag !== s.coverTag) {
       s.coverLocked = true;
       log('sync', `${playlist.title}: eigenes Cover erkannt – wird nicht mehr überschrieben`);

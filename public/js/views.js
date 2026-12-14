@@ -1052,16 +1052,17 @@ export function libraryView(initialTab, message) {
       if (!p.share) return '<div class="panel-sub">Freigaben brauchen Jellyfin 10.9+</div>';
       const pub = p.share.public !== false;
       const on = new Set(p.share.users ?? []);
+      const state = (u) => (pub ? 'implied' : (u.self ? !p.share.hideSelf : on.has(u.id)) ? 'on' : '');
       return html`<div class="share-chips">
         <button class="chip ${pub ? 'on' : ''}" data-share-all="${esc(p.jellyfinId)}">Alle</button>
-        ${users.map((u) => `<button class="chip ${pub ? 'implied' : on.has(u.id) ? 'on' : ''}" data-share-user="${esc(u.id)}" data-id="${esc(p.jellyfinId)}">${esc(u.name)}</button>`).join('')}
+        ${users.map((u) => `<button class="chip ${state(u)} ${u.self ? 'self' : ''}" data-share-user="${esc(u.id)}" data-self="${u.self ? '1' : ''}" data-id="${esc(p.jellyfinId)}">${esc(u.name)}${u.self ? ' (du)' : ''}</button>`).join('')}
       </div>`;
     };
     const row = (p) => html`<div class="mg-row">
         ${p.image ? `<img src="${esc(p.image)}" alt="" loading="lazy" onerror="this.replaceWith(Object.assign(document.createElement('div'),{className:'sp-ph'}))">` : `<div class="sp-ph">${icons.heart}</div>`}
         <div class="mg-main">
           <div class="sp-title">${esc(p.name)}</div>
-          <div class="sp-sub">${esc([p.source, p.count != null ? `${num(p.count)} ${p.count === 1 ? 'Song' : 'Songs'}` : null, p.customName ? 'eigener Name' : null, p.coverLocked ? 'eigenes Cover' : null].filter(Boolean).join(' · '))}</div>
+          <div class="sp-sub">${p.hidden && p.share?.hideSelf ? '<span class="hidden-badge">für dich ausgeblendet</span> ' : ''}${esc([p.source, p.count != null ? `${num(p.count)} ${p.count === 1 ? 'Song' : 'Songs'}` : null, p.customName ? 'eigener Name' : null, p.coverLocked ? 'eigenes Cover' : null].filter(Boolean).join(' · '))}</div>
           ${chips(p)}
           <div class="mg-actions">
             <button data-pl-rename="${esc(p.jellyfinId)}">Umbenennen</button>
@@ -1081,7 +1082,7 @@ export function libraryView(initialTab, message) {
       : '';
     body.innerHTML = html`${dupePanel}<div class="panel">
         <div class="panel-title">Alle Playlists in Jellyfin</div>
-        <div class="panel-sub">Auch die, die du in Manet, Finamp oder Jellyfin selbst anlegst. Freigaben, Namen und Cover, die du hier oder in einer App änderst, behält Tonspur bei. Du selbst siehst immer alle.</div>
+        <div class="panel-sub">Auch die, die du in Manet, Finamp oder Jellyfin selbst anlegst. Freigaben, Namen und Cover, die du hier oder in einer App änderst, behält Tonspur bei. Tippst du dich selbst ab, wird die Playlist für dich ausgeblendet – hier in Tonspur bleibt sie sichtbar.</div>
         <div class="row-inline">Neue Playlists sehen
           <select data-share-default><option value="all" ${st.sharing?.default !== 'me' ? 'selected' : ''}>alle</option><option value="me" ${st.sharing?.default === 'me' ? 'selected' : ''}>nur ich</option></select></div>
         <div class="row-inline"><input type="search" data-manage-search placeholder="Playlist suchen" value="${esc(manageQuery)}"></div>
@@ -1105,9 +1106,21 @@ export function libraryView(initialTab, message) {
   async function changeShare(jfId, update) {
     const { users, playlists } = body.manageState;
     const p = playlists.find((x) => x.jellyfinId === jfId);
-    const next = update(p.share ?? { public: true }, users.map((u) => u.id));
+    const others = users.filter((u) => !u.self).map((u) => u.id);
+    const next = update(p.share ?? { public: true }, others);
+    if (!next) return drawManage();
+    // Erstes Ausblenden einer eigenen Playlist: sie zieht zum Hilfskonto um
+    if (next.public === false && next.hideSelf && !p.hidden) {
+      const ok = confirm(`„${p.name}“ für dich ausblenden?\n\nDafür legt Tonspur die Playlist unter einem unsichtbaren Hilfskonto neu an – gleicher Name, gleiche Songs, gleiches Cover – und löscht die alte. In Finamp offline gespeicherte Kopien laden einmal neu.`);
+      if (!ok) return drawManage();
+    }
+    if (next.public === false && next.hideSelf && !next.users.length && !confirm('Dann sieht diese Playlist niemand außer in Tonspur. Trotzdem?')) return drawManage();
     const r = await api.playlistShare(jfId, next);
     p.share = r.share ?? next;
+    if (r.jellyfinId && r.jellyfinId !== jfId) {
+      p.jellyfinId = r.jellyfinId;
+      p.hidden = true;
+    }
     drawManage();
   }
 
@@ -1432,16 +1445,21 @@ export function libraryView(initialTab, message) {
       }
     } else if ((el = t.closest('[data-share-all]'))) {
       el.disabled = true;
-      changeShare(el.dataset.shareAll, (cur) => (cur.public !== false ? { public: false, users: [] } : { public: true })).catch((err) => toast(`Fehler: ${err.message}`));
+      // "Alle" aus → nur noch du; "Alle" an → jeder
+      changeShare(el.dataset.shareAll, (cur) => (cur.public !== false ? { public: false, users: [], hideSelf: false } : { public: true })).catch((err) => toast(`Fehler: ${err.message}`));
     } else if ((el = t.closest('[data-share-user]'))) {
       el.disabled = true;
       const uid = el.dataset.shareUser;
-      changeShare(el.dataset.id, (cur, all) => {
-        // "Alle" aktiv und jemand wird angetippt → alle außer diesem; sonst diesen hinzufügen/entfernen
-        const set = new Set(cur.public !== false ? all : cur.users ?? []);
-        if (set.has(uid)) set.delete(uid);
+      const self = Boolean(el.dataset.self);
+      changeShare(el.dataset.id, (cur, others) => {
+        const pub = cur.public !== false;
+        // "Alle" aktiv und jemand wird angetippt → alle außer diesem
+        const set = new Set(pub ? others : cur.users ?? []);
+        let hideSelf = pub ? false : Boolean(cur.hideSelf);
+        if (self) hideSelf = !hideSelf;
+        else if (set.has(uid)) set.delete(uid);
         else set.add(uid);
-        return { public: false, users: [...set] };
+        return { public: false, users: [...set], hideSelf };
       }).catch((err) => toast(`Fehler: ${err.message}`));
     } else if ((el = t.closest('[data-col-apply]'))) {
       const st = body.collectionState;

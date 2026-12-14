@@ -40,6 +40,8 @@ export const config = {
     libraryId: str('JELLYFIN_MUSIC_LIBRARY_ID'),
     streamMode: str('JELLYFIN_STREAM_MODE', 'static'),
     scanDelayMs: int('JELLYFIN_SCAN_DELAY_MS', 15000),
+    // Unsichtbares Hilfskonto, dem Playlists gehören, die für dich ausgeblendet sind
+    hiddenOwner: str('JELLYFIN_HIDDEN_OWNER', 'Tonspur'),
   },
 
   deemix: {

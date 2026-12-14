@@ -109,6 +109,7 @@ api.get('/playlists', async (_req, res) => {
         count: p.count,
         image: p.imageTag ? `/api/jf/image/${p.id}` : null,
         source: synced ? (SOURCES.find(([re]) => re.test(synced.id))?.[1] ?? 'Tonspur') : 'Eigene',
+        hidden: Boolean(p.hidden),
         syncId: synced?.id ?? null,
         customName: synced?.customName ?? null,
         coverLocked: Boolean(synced?.coverLocked),
@@ -124,9 +125,9 @@ api.delete('/playlists/duplicates', async (_req, res) => res.json(await sync.rem
 api.post('/playlists/:jf/share', async (req, res) => {
   const s = synced(req.params.jf);
   if (s) return res.json(await sync.setShare(s.id, req.body ?? {}));
-  const share = req.body?.public === false ? { public: false, users: req.body.users ?? [] } : { public: true };
-  await jellyfin.updatePlaylist(req.params.jf, { share });
-  res.json({ share });
+  const share = await sync.cleanShare(req.body ?? {});
+  const jellyfinId = await jellyfin.applyShare(req.params.jf, share);
+  res.json({ share, jellyfinId });
 });
 api.post('/playlists/:jf/rename', async (req, res) => {
   const name = req.body?.name ?? null;
@@ -454,6 +455,7 @@ app.use((req, res, next) => {
 });
 
 await settings.init();
+await jellyfin.initOwner();
 await Promise.all([favorites.init(), downloads.init(), resolver.init(), soundcloud.init(), imports.init(), spotify.init()]);
 await Promise.all([sync.init(), cleanup.init(), upgrade.init(), lyrics.init(), collection.init(), history.init(), artists.init()]);
 

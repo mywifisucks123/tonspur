@@ -116,6 +116,8 @@ Auf spotify.com/account/privacy den „Erweiterten Streamingverlauf“ anfordern
 
 Alle Jellyfin-Playlists an einer Stelle – gesyncte und selbst angelegte (z. B. in Manet oder Finamp): Freigaben, Umbenennen, Löschen, Cover zurücksetzen, Filter nach Quelle. Eigene Namen und Cover bleiben bei gesyncten Playlists erhalten, auch wenn sie in einer App geändert wurden („Name ↺“ / „Cover ↺“ holt das Original zurück). Gesyncte Playlists in Tonspur löschen – in einer App gelöscht, legt der Sync sie neu an.
 
+Für dich ausblenden: In den Freigaben stehst du selbst als „(du)“. Tippst du dich ab, legt Tonspur die Playlist unter einem unsichtbaren Hilfskonto („Tonspur“, im Login versteckt, kein Admin) neu an – gleicher Name, Songs und Cover – und gibt sie nur den gewählten Nutzern frei. Jellyfin zeigt dem Besitzer einer Playlist sie immer an; deshalb der Umzug. Tonspur selbst zeigt und pflegt ausgeblendete Playlists weiter. Name des Kontos: `JELLYFIN_HIDDEN_OWNER`.
+
 Freigaben: Pro Playlist festlegen, welche Jellyfin-Nutzer sie sehen: „Alle“ oder einzelne Nutzer (nur lesen). Dazu eine Voreinstellung für neu angelegte Playlists („alle“ oder „nur ich“). Braucht Jellyfin 10.9 oder neuer. Die Songs selbst sehen weiterhin alle Nutzer mit Zugriff auf die Musikbibliothek.
 
 ## YouTube-Videos (Pinchflat)
