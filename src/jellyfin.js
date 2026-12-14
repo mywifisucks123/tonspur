@@ -173,6 +173,17 @@ export function forgetMatches() {
   indexCache = null;
 }
 
+/** Größe der Bibliothek, ohne darauf zu warten: letzter bekannter Wert, frischt im Hintergrund auf. */
+let sizeRefresh = null;
+export function librarySizeCached() {
+  if ((!indexCache || Date.now() - indexCache.at > 5 * 60 * 1000) && !sizeRefresh) {
+    sizeRefresh = trackIndex({ maxAge: 5 * 60 * 1000 })
+      .catch(() => null)
+      .finally(() => (sizeRefresh = null));
+  }
+  return indexCache?.size ?? null;
+}
+
 // Alle Songs auf einmal laden und im Speicher abgleichen – bei großen Playlists (Sammlung,
 // Lieblingssongs) viel schneller als jeden Song einzeln in Jellyfin zu suchen.
 let indexCache = null;

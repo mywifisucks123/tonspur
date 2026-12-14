@@ -650,12 +650,15 @@ export function libraryView(initialTab, message) {
           ? section('Zuletzt hinzugefügt', `<div class="grid">${albums.map(albumCard).join('')}</div>`)
           : emptyState('Noch nichts auf dem Mac Mini', 'Songs, die du hörst oder likest, landen automatisch hier.');
       } else if (tab === 'downloads') {
+        body.innerHTML = skeleton(4);
         await renderDownloads();
         timer = setInterval(() => {
           // Nicht neu zeichnen, während du etwas einstellst
           const a = document.activeElement;
           if (body.contains(a) && /^(INPUT|SELECT)$/.test(a.tagName)) return;
-          renderDownloads().catch(() => {});
+          renderDownloads().catch((err) => {
+            if (tab === 'downloads' && !body.querySelector('.dl-stats')) body.innerHTML = errorBox(err);
+          });
         }, 5000);
       } else if (tab === 'status') {
         body.innerHTML = skeleton(3);

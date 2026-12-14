@@ -446,9 +446,9 @@ export async function overview() {
   const afterToday = Math.max(0, state.queue.length - leftToday);
   const days = state.queue.length ? 1 + Math.ceil(afterToday / Math.max(1, state.dailyLimit)) : 0;
   const until = state.queue.length ? new Date(Date.now() + (days - 1) * DAY_MS).toISOString().slice(0, 10) : null;
-  const index = await jellyfin.trackIndex({ maxAge: 5 * 60 * 1000 }).catch(() => null);
   return {
-    library: index?.size ?? null,
+    // Nicht auf Jellyfin warten (bei vielen Songs und Last dauert das) – letzter bekannter Wert
+    library: jellyfin.librarySizeCached(),
     queue: state.queue.length,
     remaining,
     groups: [...groups.values()].sort((a, b) => a.first - b.first),
