@@ -462,6 +462,41 @@ async function asMe(path, opts = {}) {
   }
 }
 
+// --- Sammlungen (Collections) als Ordner für Playlists --------------------------------
+// Manet zeigt Jellyfin-Sammlungen unter Bibliothek → Sammlungen. Tonspur legt pro Gruppe eine an
+// (Stimmungen, Genres, Künstler …) und legt die Playlists hinein. Geschrieben wird mit deiner
+// Sitzung (Quick Connect) – Sammlungen brauchen wie Playlists einen Benutzer.
+
+/** Alle Sammlungen: [{id, name}] */
+export async function collections() {
+  const res = await asMe(`/Items?userId=${await userId()}&IncludeItemTypes=BoxSet&Recursive=true&EnableImages=false`, { timeout: 15000 });
+  return (res?.Items ?? []).map((i) => ({ id: i.Id, name: i.Name }));
+}
+/** IDs der Einträge einer Sammlung */
+export async function collectionItems(id) {
+  const res = await asMe(`/Items?userId=${await userId()}&ParentId=${encodeURIComponent(id)}&EnableImages=false`, { timeout: 15000 });
+  return (res?.Items ?? []).map((i) => i.Id);
+}
+export async function createCollection(name, ids) {
+  const res = await asMe(`/Collections?Name=${encodeURIComponent(name)}&Ids=${ids.map(encodeURIComponent).join(',')}&IsLocked=true`, { method: 'POST', timeout: 20000 });
+  if (!res?.Id) throw new HttpError(502, 'Jellyfin hat keine Sammlungs-ID geliefert');
+  return res.Id;
+}
+export async function addToCollection(id, ids) {
+  for (let i = 0; i < ids.length; i += 50) {
+    await asMe(`/Collections/${encodeURIComponent(id)}/Items?Ids=${ids.slice(i, i + 50).map(encodeURIComponent).join(',')}`, { method: 'POST', timeout: 20000 });
+  }
+}
+export async function removeFromCollection(id, ids) {
+  for (let i = 0; i < ids.length; i += 50) {
+    await asMe(`/Collections/${encodeURIComponent(id)}/Items?Ids=${ids.slice(i, i + 50).map(encodeURIComponent).join(',')}`, { method: 'DELETE', timeout: 20000 });
+  }
+}
+/** Nur die Sammlung selbst – die Playlists darin bleiben. */
+export async function deleteCollection(id) {
+  await asMe(`/Items/${encodeURIComponent(id)}`, { method: 'DELETE', timeout: 20000 });
+}
+
 // --- Hilfskonto für ausgeblendete Playlists -------------------------------------
 // Jellyfin zeigt dem Besitzer einer Playlist sie immer an. Soll eine Playlist für dich (den
 // Tonspur-Nutzer) unsichtbar sein, gehört sie einem versteckten Hilfskonto und wird nur für die

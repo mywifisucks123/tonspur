@@ -1033,6 +1033,20 @@ export function libraryView(initialTab, message) {
     if (st.artists.length !== (body.artistState?.artists.length ?? 0)) renderArtists();
   }
 
+  // Ordner in Manet: Jellyfin-Sammlungen je Gruppe
+  function foldersPanel(fo) {
+    if (!fo) return '';
+    const t = (ms) => new Date(ms).toLocaleString('de-DE', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+    return html`<div class="panel" data-folders>
+      <div class="panel-head"><div><div class="panel-title">Ordner in Manet</div>
+        <div class="panel-sub">Tonspur legt in Jellyfin pro Gruppe eine Sammlung an (Stimmungen, Genres, Jahrzehnte, Künstler, Für dich …) und sortiert die Playlists hinein – in Manet unter Bibliothek → Sammlungen. Neue Playlists kommen automatisch dazu. Die Playlists selbst bleiben unverändert. Sammlungen sehen alle Jellyfin-Nutzer, darin aber nur die Playlists, die für sie freigegeben sind.</div></div>
+        <label class="switch"><input type="checkbox" data-folders-toggle ${fo.enabled ? 'checked' : ''}><span></span></label></div>
+      ${fo.lastError ? `<p class="warn">${esc(fo.lastError)}</p>` : ''}
+      ${fo.enabled && fo.groups.length ? `<div class="chip-group">${fo.groups.map((g) => `<span class="chip">${esc(g.name)} · ${g.count}</span>`).join('')}</div>` : ''}
+      ${fo.enabled ? `<div class="row-buttons"><button class="btn small" data-folders-run>Jetzt einsortieren</button>${fo.lastRun ? `<span class="muted">zuletzt ${esc(t(fo.lastRun))}</span>` : ''}</div>` : ''}
+    </div>`;
+  }
+
   // --- Entdecken: Geschmacks-Finder (KI) und Diskografie-Lücken ----------------------
   const RATE = [
     [1, '👍', 'Gefällt mir'],
@@ -1260,11 +1274,11 @@ export function libraryView(initialTab, message) {
 
   async function renderManage() {
     body.innerHTML = skeleton(4);
-    const [users, pl, st, dupes] = await Promise.all([api.users(), api.playlists(), api.settings(), api.duplicates().catch(() => [])]);
+    const [users, pl, st, dupes, fo] = await Promise.all([api.users(), api.playlists(), api.settings(), api.duplicates().catch(() => []), api.folders().catch(() => null)]);
     if (tab !== 'manage') return;
     // Doppelte nicht in der Liste zeigen – sie stehen oben im Hinweis
     const dupeIds = new Set(dupes.map((d) => d.id));
-    body.manageState = { users, playlists: pl.playlists.filter((p) => !dupeIds.has(p.jellyfinId)), st, dupes, session: pl.session };
+    body.manageState = { users, playlists: pl.playlists.filter((p) => !dupeIds.has(p.jellyfinId)), st, dupes, session: pl.session, folders: fo };
     drawManage();
   }
 
@@ -1311,7 +1325,7 @@ export function libraryView(initialTab, message) {
           <div class="panel-sub">Name und Freigabe deiner eigenen Playlists kann Tonspur nur ändern, wenn du es einmal per Quick Connect verbindest. Bis dahin bleiben sie unverändert.</div>
           <a class="btn small primary-red" href="#/library/status">${session.invalid ? 'Neu verbinden' : 'Mit Jellyfin verbinden'}</a></div>`
       : '';
-    body.innerHTML = html`${connectPanel}${dupePanel}<div class="panel">
+    body.innerHTML = html`${connectPanel}${foldersPanel(body.manageState.folders)}${dupePanel}<div class="panel">
         <div class="panel-title">Alle Playlists in Jellyfin</div>
         <div class="panel-sub">Auch die, die du in Manet, Finamp oder Jellyfin selbst anlegst. Freigaben, Namen und Cover, die du hier oder in einer App änderst, behält Tonspur bei. Tippst du dich selbst ab, wird die Playlist für dich ausgeblendet – hier in Tonspur bleibt sie sichtbar.</div>
         <div class="row-inline">Neue Playlists sehen
@@ -1577,6 +1591,23 @@ export function libraryView(initialTab, message) {
 
   body.addEventListener('change', async (e) => {
     const t = e.target;
+    if (t.matches('[data-folders-toggle]')) {
+      const on = t.checked;
+      if (!on && !confirm('Ordner ausschalten? Tonspur löscht seine Sammlungen in Jellyfin – die Playlists darin bleiben erhalten.')) {
+        t.checked = true;
+        return;
+      }
+      t.disabled = true;
+      toast(on ? 'Sammlungen werden angelegt …' : 'Sammlungen werden entfernt …');
+      try {
+        const r = await api.setFolders(on);
+        toast(r.lastError ? `Fehler: ${r.lastError}` : on ? `${r.groups.length} Sammlungen in Jellyfin – in Manet unter Bibliothek → Sammlungen` : 'Sammlungen entfernt');
+      } catch (err) {
+        toast(`Fehler: ${err.message}`);
+      }
+      renderManage();
+      return;
+    }
     if (t.matches('[data-history-file]')) {
       const files = [...t.files];
       if (!files.length) return;
@@ -1650,6 +1681,19 @@ export function libraryView(initialTab, message) {
       }
     };
     if (tab === 'discover' && discoverClick(t)) return;
+    if ((t.closest('[data-folders-run]'))) {
+      const b = t.closest('[data-folders-run]');
+      b.disabled = true;
+      b.textContent = 'Sortiere ein …';
+      api.runFolders().then((r) => {
+        toast(r.lastError ? `Fehler: ${r.lastError}` : `${r.groups.length} Sammlungen aktuell`);
+        renderManage();
+      }, (err) => {
+        toast(`Fehler: ${err.message}`);
+        b.disabled = false;
+      });
+      return;
+    }
     let el;
     if ((el = t.closest('[data-sp-sync]'))) {
       act(el, () => api.syncLink(el.dataset.spSync), 'Sync an – Songs werden geladen, die Playlist erscheint in Jellyfin');

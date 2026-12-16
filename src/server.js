@@ -9,6 +9,7 @@ import * as deezer from './deezer.js';
 import * as discover from './discover.js';
 import * as downloads from './downloads.js';
 import * as favorites from './favorites.js';
+import * as folders from './folders.js';
 import * as history from './history.js';
 import * as imports from './imports.js';
 import * as jellyfin from './jellyfin.js';
@@ -251,6 +252,11 @@ api.post('/artists', async (req, res) => res.json(await artists.add(req.body?.na
 api.post('/artists/refresh', async (req, res) => res.json(await artists.refresh(req.body?.id ?? 'all')));
 api.post('/artists/:id', async (req, res) => res.json(await artists.update(req.params.id, req.body ?? {})));
 api.delete('/artists/:id', async (req, res) => res.json(await artists.remove(req.params.id)));
+
+// Ordner für Playlists: Jellyfin-Sammlungen je Gruppe (Manet → Bibliothek → Sammlungen)
+api.get('/folders', (_req, res) => res.json(folders.status()));
+api.post('/folders', async (req, res) => res.json(await folders.setEnabled(Boolean(req.body?.enabled))));
+api.post('/folders/run', async (_req, res) => res.json(await folders.apply()));
 
 // Geschmacks-Finder (KI über OpenRouter) und Diskografie-Lücken
 api.get('/discover', (_req, res) => res.json(discover.status()));
@@ -500,7 +506,7 @@ await settings.init();
 await jellyfin.initOwner();
 await jellyfin.initSession();
 await Promise.all([favorites.init(), downloads.init(), scan.init(), resolver.init(), soundcloud.init(), imports.init(), spotify.init()]);
-await Promise.all([sync.init(), cleanup.init(), upgrade.init(), lyrics.init(), collection.init(), history.init(), artists.init(), discover.init()]);
+await Promise.all([sync.init(), cleanup.init(), upgrade.init(), lyrics.init(), collection.init(), history.init(), artists.init(), discover.init(), folders.init()]);
 
 app.listen(config.port, config.host, async () => {
   log('server', `läuft auf http://${config.host}:${config.port}`);
