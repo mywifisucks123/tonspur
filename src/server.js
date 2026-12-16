@@ -6,6 +6,7 @@ import * as cleanup from './cleanup.js';
 import * as collection from './collection.js';
 import * as deemix from './deemix.js';
 import * as deezer from './deezer.js';
+import * as discover from './discover.js';
 import * as downloads from './downloads.js';
 import * as favorites from './favorites.js';
 import * as history from './history.js';
@@ -251,6 +252,16 @@ api.post('/artists/refresh', async (req, res) => res.json(await artists.refresh(
 api.post('/artists/:id', async (req, res) => res.json(await artists.update(req.params.id, req.body ?? {})));
 api.delete('/artists/:id', async (req, res) => res.json(await artists.remove(req.params.id)));
 
+// Geschmacks-Finder (KI über OpenRouter) und Diskografie-Lücken
+api.get('/discover', (_req, res) => res.json(discover.status()));
+api.post('/discover/round', async (req, res) => res.json(await discover.newRound({ note: req.body?.note })));
+api.post('/discover/rate', async (req, res) => res.json(await discover.rate(String(req.body?.id ?? ''), req.body?.rating ?? null)));
+api.post('/discover/picks', async (_req, res) => res.json(await discover.makePicks()));
+api.post('/discover/accept', async (req, res) => res.json(await discover.acceptPicks(req.body ?? {})));
+api.post('/discover/wish', async (req, res) => res.json(await discover.wish(req.body?.text)));
+api.post('/discover/wish/:id/accept', async (req, res) => res.json(await discover.acceptWish(req.params.id)));
+api.get('/discover/gaps', async (_req, res) => res.json(await discover.gaps()));
+
 // Download-Übersicht
 // Jellyfin-Verbindung (Quick Connect) für Name und Freigabe deiner Playlists – der Token verlässt den Server nie
 api.get('/jellyfin/session', (_req, res) => res.json(jellyfin.sessionStatus()));
@@ -489,7 +500,7 @@ await settings.init();
 await jellyfin.initOwner();
 await jellyfin.initSession();
 await Promise.all([favorites.init(), downloads.init(), scan.init(), resolver.init(), soundcloud.init(), imports.init(), spotify.init()]);
-await Promise.all([sync.init(), cleanup.init(), upgrade.init(), lyrics.init(), collection.init(), history.init(), artists.init()]);
+await Promise.all([sync.init(), cleanup.init(), upgrade.init(), lyrics.init(), collection.init(), history.init(), artists.init(), discover.init()]);
 
 app.listen(config.port, config.host, async () => {
   log('server', `läuft auf http://${config.host}:${config.port}`);

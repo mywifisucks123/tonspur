@@ -128,6 +128,20 @@ export async function upload(buf, { name = '', reset = true } = {}) {
 
 const THRESHOLDS = [2, 3, 5, 10, 20, 50];
 
+/** Meistgehörte Künstler laut Spotify-Datenexport (Summe der Wiedergaben). */
+export function topArtists(limit = 40) {
+  if (!data) return [];
+  const by = new Map();
+  for (const t of data.tracks) {
+    const name = String(t.artist ?? '').split(/,\s*/)[0];
+    if (!name) continue;
+    const a = by.get(norm(name)) ?? { name, plays: 0 };
+    a.plays += t.plays ?? 0;
+    by.set(norm(name), a);
+  }
+  return [...by.values()].sort((a, b) => b.plays - a.plays).slice(0, limit);
+}
+
 export function status() {
   if (!data) return { loaded: false, job };
   return {

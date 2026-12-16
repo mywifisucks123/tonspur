@@ -88,6 +88,14 @@ Wie bei Spotify: Auf der Playlist-Seite „Synchronisieren“ (oder der Download
 
 Namen einfügen (einer pro Zeile, Aufzählungszeichen egal), Top 10/25/50/100 wählen. Tonspur sucht jeden Künstler bei Deezer (exakter Name mit den meisten Fans, sonst bester Treffer – abweichende werden zum Prüfen angezeigt), lädt seine Top-Songs als „Top: Name“ und auf Wunsch „Radio: Name“: Deezers Künstler-Radio plus die Top-5 von bis zu zehn ähnlichen Künstlern, abwechselnd gemischt, bis 100 Songs. Geladen wird vorrangig über die Sammlungs-Warteschlange (MP3 320, Tageslimit, Künstler reihum). „alle ↻“ stellt im Premium-Monat neu zusammen.
 
+## Entdecken (Bibliothek → Entdecken)
+
+Geschmacks-Finder für alle ohne verlässliche Hörhistorie: Eine KI (über [OpenRouter](https://openrouter.ai), Schlüssel als `OPENROUTER_API_KEY` in der `.env`) stellt Runden mit je 10 bewusst unterschiedlichen Songs zusammen. Antippen spielt den Song in voller Länge, ohne ihn herunterzuladen. Du bewertest mit 👍, – oder 👎. Jede Runde lernt aus allen Bewertungen, deiner Künstlerliste und deinen Wiedergaben in Jellyfin. Gemochte Songs kommen in die Playlist „Gefällt mir (Finder)“ und werden geladen. Ab 5 Bewertungen: „Profil und Vorschläge“ – dein Geschmack in Klartext, 30 Alben und 20 Künstler zum Auswählen. Übernommene Alben landen in „Entdeckt (KI)“, Künstler in der Künstlerliste. „Playlist nach Wunsch“ baut aus einem Satz eine Playlist („KI: …“). Jeder Vorschlag wird vorher bei Deezer geprüft; erfundene Titel werden verworfen. Kosten: wenige Cent pro Runde, angezeigt im Tab.
+
+Diskografie-Lücken (ohne KI): Studioalben und EPs deiner Künstler, die noch nicht in der Bibliothek sind – zum Markieren und Laden.
+
+Alles läuft über die Sammlungs-Warteschlange: vorrangig, mit Tageslimit, in MP3 320.
+
 ## Downloads (Bibliothek → Downloads)
 
 Übersicht über alles, was Sammlung, Künstler und Historie laden: wartet noch (mit voraussichtlichem Ende beim Tageslimit), läuft bei Deemix, heute geladen, Bibliotheksgröße. „Premium bis“ eintragen → Tonspur sagt, ob die Warteschlange bis dahin durchläuft. „Als Nächstes“ zeigt die Warteschlange nach Listen; „Vorziehen“ holt eine Liste komplett nach vorn. Fehlgeschlagene lassen sich gesammelt erneut versuchen.

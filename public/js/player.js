@@ -186,7 +186,7 @@ class Player extends EventTarget {
     const a = this.audio;
     const t = this.current;
     const key = t ? `${t.source}:${t.id}` : '';
-    if ((t?.source === 'dz' || t?.source === 'sc') && !this.usingPreview && a.currentTime >= DOWNLOAD_AFTER_SECONDS && !this.downloaded.has(key)) {
+    if ((t?.source === 'dz' || t?.source === 'sc') && !t.noAutoDownload && !this.usingPreview && a.currentTime >= DOWNLOAD_AFTER_SECONDS && !this.downloaded.has(key)) {
       this.downloaded.add(key);
       // Lautloser Hintergrund-Download in die Jellyfin-Bibliothek
       api.download(t.source === 'sc' ? 'sc' : 'track', t.id, 'play').catch(() => {});

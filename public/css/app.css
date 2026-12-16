@@ -317,6 +317,14 @@ svg { display: block; }
 .dl-key { width: 90px; flex: none; }
 .dl-failed { margin: 0 var(--gutter); }
 .dl-failed summary { color: var(--accent); cursor: pointer; padding: 6px 0; }
+.disc-row { display: flex; align-items: center; gap: 6px; border-bottom: 0.5px solid var(--sep); }
+.disc-row .row { flex: 1; min-width: 0; border: 0; }
+.disc-rate { display: flex; gap: 4px; flex: none; }
+.disc-rate .chip { min-width: 40px; }
+.disc-profile { white-space: pre-line; font-size: 15px; color: var(--text); }
+.disc-wish { padding: 10px 0; border-top: 0.5px solid var(--sep); }
+.disc-gap summary { padding: 8px 0; cursor: pointer; }
+.sugg-row img.sq { border-radius: 6px; }
 .sugg-list { margin-top: 10px; max-height: 420px; overflow-y: auto; }
 .sugg-row { display: flex; align-items: center; gap: 10px; padding: 7px 0; border-bottom: 0.5px solid var(--sep); cursor: pointer; }
 .sugg-row img { width: 36px; height: 36px; border-radius: 50%; object-fit: cover; flex: none; }

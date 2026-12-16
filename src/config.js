@@ -78,6 +78,13 @@ export const config = {
 
   autoDownloadOnPlay: bool('AUTO_DOWNLOAD_ON_PLAY', true),
 
+  // KI über OpenRouter (Geschmacks-Finder). Schlüssel bleibt auf dem Server.
+  openrouter: {
+    apiKey: str('OPENROUTER_API_KEY'),
+    model: str('OPENROUTER_MODEL'), // leer = neuestes Claude Sonnet, das OpenRouter anbietet
+    url: str('OPENROUTER_URL', 'https://openrouter.ai/api/v1').replace(/\/+$/, ''),
+  },
+
   // Startwerte; geändert wird in der App (data/settings.json)
   ntfyUrl: str('NTFY_URL'),
   cleanup: { days: int('CLEANUP_DAYS', 30) },

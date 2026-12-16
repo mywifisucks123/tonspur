@@ -587,6 +587,7 @@ const LIB_TABS = [
   ['spotify', 'Spotify'],
   ['collection', 'Sammlung'],
   ['artists', 'Künstler'],
+  ['discover', 'Entdecken'],
   ['manage', 'Verwalten'],
   ['local', 'Mac Mini'],
   ['downloads', 'Downloads'],
@@ -641,6 +642,7 @@ export function libraryView(initialTab, message) {
         await renderArtists();
         timer = setInterval(() => refreshArtists().catch(() => {}), 5000);
       }
+      else if (tab === 'discover') await renderDiscover();
       else if (tab === 'collection') {
         await renderCollection();
         timer = setInterval(() => refreshCollection().catch(() => {}), 5000);
@@ -1029,6 +1031,226 @@ export function libraryView(initialTab, message) {
     if (sum) sum.textContent = artistSummary(st);
     // Neue Künstler (z. B. gerade hinzugefügt) → einmal komplett neu zeichnen
     if (st.artists.length !== (body.artistState?.artists.length ?? 0)) renderArtists();
+  }
+
+  // --- Entdecken: Geschmacks-Finder (KI) und Diskografie-Lücken ----------------------
+  const RATE = [
+    [1, '👍', 'Gefällt mir'],
+    [0, '–', 'Egal'],
+    [-1, '👎', 'Gefällt mir nicht'],
+  ];
+
+  function discRound(r, open) {
+    // Reinhören löst keinen automatischen Download aus – geladen wird nur, was dir gefällt
+    const tracks = r.tracks.map((t) => ({ ...t, noAutoDownload: true }));
+    const listId = registerList(tracks);
+    const rated = r.tracks.filter((t) => t.rating !== null && t.rating !== undefined).length;
+    const rows = tracks
+      .map(
+        (t, i) => html`<div class="disc-row">
+          <div class="row" data-list="${listId}" data-idx="${i}" data-track="${esc(`dz:${t.id}`)}">
+            ${img(t.coverSmall ?? t.cover, 'row-art')}
+            <div class="row-meta"><div class="row-title">${esc(t.title)}</div>
+              <div class="row-sub"><span>${esc(t.artist)}${t.why ? ` · ${esc(t.why)}` : ''}</span></div></div>
+          </div>
+          <div class="disc-rate">${RATE.map(([v, sym, label]) => `<button class="chip ${t.rating === v ? 'on' : ''}" data-rate="${esc(t.id)}" data-value="${v}" title="${label}" aria-label="${label}">${sym}</button>`).join('')}</div>
+        </div>`,
+      )
+      .join('');
+    const head = `Runde ${r.no} · ${rated}/${r.tracks.length} bewertet`;
+    return open ? `<div class="panel-sub">${esc(head)} – antippen zum Reinhören (volle Länge, lädt nichts herunter)</div>${rows}` : `<details><summary>${esc(head)}</summary>${rows}</details>`;
+  }
+
+  function discPicks(st) {
+    const p = st.picks;
+    if (!p) return '';
+    const accepted = new Set(st.acceptedAlbums);
+    const albums = p.albums
+      .map((a) => {
+        const done = accepted.has(String(a.id));
+        const note = done ? 'übernommen' : a.have ? 'schon in der Bibliothek' : `${a.trackCount ?? '?'} Songs${a.year ? ` · ${a.year}` : ''}`;
+        return html`<label class="sugg-row"><input type="checkbox" data-pick-album="${esc(a.id)}" ${!a.have && !done ? 'checked' : ''} ${done ? 'disabled' : ''}>
+          ${a.coverSmall ? `<img class="sq" src="${esc(a.coverSmall)}" alt="" loading="lazy">` : ''}
+          <span class="col-name"><span>${esc(a.artist)} – ${esc(a.title)}</span><span class="col-status">${esc(note)}${a.why ? ` · ${esc(a.why)}` : ''}</span></span></label>`;
+      })
+      .join('');
+    const arts = p.artists
+      .map(
+        (a) => html`<label class="sugg-row"><input type="checkbox" data-pick-artist="${esc(a.id)}" ${a.known ? 'disabled' : ''}>
+          ${a.pictureSmall ? `<img src="${esc(a.pictureSmall)}" alt="" loading="lazy">` : ''}
+          <span class="col-name"><span>${esc(a.name)}</span><span class="col-status">${a.known ? 'schon in deiner Künstlerliste' : a.libSongs ? `${a.libSongs} Songs schon da` : 'neu'}${a.why ? ` · ${esc(a.why)}` : ''}</span></span></label>`,
+      )
+      .join('');
+    return html`<div class="panel">
+      <div class="panel-title">Dein Profil</div>
+      <div class="panel-sub disc-profile">${esc(st.profile?.text ?? '')}</div>
+      <div class="col-group" style="margin:12px 0 0"><h2>${p.albums.length} Alben</h2></div>
+      <div class="sugg-list">${albums || '<div class="panel-sub">Keine Alben bei Deezer gefunden.</div>'}</div>
+      <div class="col-group" style="margin:12px 0 0"><h2>${p.artists.length} Künstler</h2></div>
+      <div class="panel-sub">Ausgewählte kommen in deine Künstlerliste (Top-Songs, ohne Radio).</div>
+      <div class="sugg-list">${arts}</div>
+      <div class="row-inline">Top <select data-pick-top>${[10, 25, 50].map((n) => `<option value="${n}" ${n === 25 ? 'selected' : ''}>${n} Songs</option>`).join('')}</select></div>
+      <div class="row-buttons"><button class="btn small primary-red" data-pick-accept>Ausgewählte laden</button></div>
+    </div>`;
+  }
+
+  async function renderDiscover() {
+    body.innerHTML = skeleton(3);
+    const st = await api.discover();
+    if (tab !== 'discover') return;
+    const busyText = { round: 'KI stellt die nächste Runde zusammen …', picks: 'KI schreibt dein Profil und sucht Alben …', wish: 'KI baut deine Playlist …' }[st.busy];
+    const ai = st.ai.configured
+      ? ''
+      : '<p class="warn">Für den Geschmacks-Finder fehlt der OpenRouter-Schlüssel: <code>OPENROUTER_API_KEY=…</code> in die .env auf dem Server, dann Tonspur neu starten. Die Diskografie-Lücken unten gehen auch ohne.</p>';
+    const [current, ...older] = st.rounds;
+    body.innerHTML = html`<div class="panel">
+        <div class="panel-title">Geschmacks-Finder</div>
+        <div class="panel-sub">Die KI spielt dir Runden mit je 10 bewusst unterschiedlichen Songs vor. Du hörst rein und bewertest – jede Runde lernt aus allen Bewertungen. Was dir gefällt, landet in der Playlist „Gefällt mir (Finder)“ und wird geladen. Nach ein paar Runden: Profil und Album-Vorschläge.</div>
+        ${ai}
+        <textarea data-disc-note rows="2" placeholder="Optional: was du magst oder gar nicht magst – z. B. „Deutschrap ja, Schlager nein, abends gern ruhig mit Oud“">${esc(st.note)}</textarea>
+        <div class="panel-sub">${st.counts.rated} bewertet · ${st.counts.liked} gefallen · ${st.counts.disliked} nicht${st.queued ? ` · ${num(st.queued)} Songs aus dem Finder in der Warteschlange` : ''}${st.ai.usage?.cost ? ` · KI-Kosten bisher $${st.ai.usage.cost.toFixed(2)}` : ''}</div>
+        <div class="row-buttons">
+          <button class="btn small primary-red" data-disc-round ${st.busy || !st.ai.configured ? 'disabled' : ''}>${st.rounds.length ? 'Nächste Runde' : 'Erste Runde starten'}</button>
+          <button class="btn small" data-disc-picks ${st.busy || !st.ai.configured || st.counts.rated < 5 ? 'disabled' : ''} title="ab 5 Bewertungen">Profil und Vorschläge</button>
+        </div>
+        ${busyText ? `<div class="panel-sub" data-disc-busy>${esc(busyText)} (dauert bis zu einer Minute)</div>` : ''}
+        ${current ? discRound(current, true) : ''}
+        ${older.map((r) => discRound(r, false)).join('')}
+      </div>
+      ${discPicks(st)}
+      <div class="panel">
+        <div class="panel-title">Playlist nach Wunsch</div>
+        <div class="panel-sub">Beschreib, was du hören willst – die KI stellt 40 Songs zusammen, alle bei Deezer geprüft. Übernehmen legt die Playlist „KI: …“ an und lädt die Songs.</div>
+        <div class="row-inline"><input type="text" data-disc-wish placeholder="z. B. Autofahrt nachts, melancholischer Deutschrap und Synthwave" ${!st.ai.configured ? 'disabled' : ''}>
+          <button class="btn small" data-disc-wish-go ${st.busy || !st.ai.configured ? 'disabled' : ''}>Zusammenstellen</button></div>
+        ${st.wishes
+          .map(
+            (w) => html`<div class="disc-wish"><div><b>${esc(w.title)}</b> <span class="muted">· ${w.count} Songs · „${esc(w.text)}“</span></div>
+              <div class="panel-sub">${esc(w.sample.join(' · '))}</div>
+              ${w.accepted ? '<span class="muted">übernommen</span>' : `<button class="btn small" data-disc-wish-accept="${esc(w.id)}">Übernehmen</button>`}</div>`,
+          )
+          .join('')}
+      </div>
+      <div class="panel" data-disc-gaps><div class="panel-title">Diskografie-Lücken</div><div class="panel-sub">Suche fehlende Alben deiner Künstler …</div></div>`;
+    if (st.busy) setTimeout(() => tab === 'discover' && renderDiscover().catch(() => {}), 4000);
+    renderGaps().catch((err) => {
+      const box = body.querySelector('[data-disc-gaps]');
+      if (box) box.innerHTML = `<div class="panel-title">Diskografie-Lücken</div><p class="warn">${esc(err.message)}</p>`;
+    });
+  }
+
+  async function renderGaps() {
+    const g = await api.discoverGaps();
+    const box = body.querySelector('[data-disc-gaps]');
+    if (!box || tab !== 'discover') return;
+    if (g.computing) {
+      box.innerHTML = '<div class="panel-title">Diskografie-Lücken</div><div class="panel-sub">Wird im Hintergrund berechnet (geht alle deine Künstler bei Deezer durch) – gleich noch einmal öffnen.</div>';
+      return;
+    }
+    const total = g.albums.length;
+    box.innerHTML = html`<div class="panel-title">Diskografie-Lücken</div>
+      <div class="panel-sub">Studioalben und EPs deiner Künstler (Künstlerliste, im Finder gemocht, meistgehört), die noch nicht in der Bibliothek sind. ${total ? `${total} Alben bei ${g.artists.length} Künstlern.` : 'Keine Lücken gefunden.'}</div>
+      ${g.artists
+        .map(
+          (a) => html`<details class="disc-gap"><summary>${esc(a.name)} <span class="muted">· ${a.albums.length} fehlen${a.libSongs ? ` · ${a.libSongs} Songs da` : ''}</span></summary>
+            <div class="chip-group"><button class="chip" data-gap-all="${esc(a.id)}">alle markieren</button></div>
+            ${a.albums
+              .map(
+                (al) => html`<label class="sugg-row"><input type="checkbox" data-gap-album="${esc(al.id)}" data-gap-artist="${esc(a.id)}">
+                  ${al.coverSmall ? `<img class="sq" src="${esc(al.coverSmall)}" alt="" loading="lazy">` : ''}
+                  <span class="col-name"><span>${esc(al.title)}</span><span class="col-status">${esc([al.year, al.recordType === 'ep' ? 'EP' : null, al.trackCount ? `${al.trackCount} Songs` : null].filter(Boolean).join(' · '))}</span></span></label>`,
+              )
+              .join('')}</details>`,
+        )
+        .join('')}
+      ${total ? '<div class="row-buttons"><button class="btn small primary-red" data-gap-accept>Markierte Alben laden</button></div>' : ''}`;
+  }
+
+  /** Klicks im Tab Entdecken. true = erledigt. */
+  function discoverClick(t) {
+    let el;
+    if ((el = t.closest('[data-rate]'))) {
+      const v = Number(el.dataset.value);
+      const on = el.classList.contains('on');
+      const group = el.parentElement;
+      group.querySelectorAll('button').forEach((b) => b.classList.remove('on'));
+      if (!on) el.classList.add('on');
+      api.discoverRate(el.dataset.rate, on ? null : v).catch((err) => toast(`Fehler: ${err.message}`));
+      return true;
+    }
+    if ((el = t.closest('[data-disc-round]'))) {
+      const note = body.querySelector('[data-disc-note]')?.value ?? '';
+      el.disabled = true;
+      el.textContent = 'KI stellt zusammen …';
+      api.discoverRound(note).then(() => renderDiscover(), (err) => {
+        toast(`Fehler: ${err.message}`);
+        renderDiscover();
+      });
+      return true;
+    }
+    if ((el = t.closest('[data-disc-picks]'))) {
+      el.disabled = true;
+      el.textContent = 'KI schreibt dein Profil … (bis zu 2 Min.)';
+      api.discoverPicks().then(() => renderDiscover(), (err) => {
+        toast(`Fehler: ${err.message}`);
+        renderDiscover();
+      });
+      return true;
+    }
+    if ((el = t.closest('[data-pick-accept]'))) {
+      const albums = [...body.querySelectorAll('[data-pick-album]:checked:not(:disabled)')].map((x) => x.dataset.pickAlbum);
+      const artistsSel = [...body.querySelectorAll('[data-pick-artist]:checked:not(:disabled)')].map((x) => x.dataset.pickArtist);
+      const top = Number(body.querySelector('[data-pick-top]')?.value ?? 25);
+      if (!albums.length && !artistsSel.length) return toast('Nichts ausgewählt'), true;
+      el.disabled = true;
+      api.discoverAccept({ albums, artists: artistsSel, top }).then((r) => {
+        toast(`${r.albums} Alben und ${r.artists} Künstler werden geladen – Fortschritt unter Downloads`);
+        renderDiscover();
+      }, (err) => {
+        toast(`Fehler: ${err.message}`);
+        el.disabled = false;
+      });
+      return true;
+    }
+    if ((el = t.closest('[data-disc-wish-go]'))) {
+      const text = body.querySelector('[data-disc-wish]')?.value ?? '';
+      el.disabled = true;
+      el.textContent = 'KI baut …';
+      api.discoverWish(text).then(() => renderDiscover(), (err) => {
+        toast(`Fehler: ${err.message}`);
+        renderDiscover();
+      });
+      return true;
+    }
+    if ((el = t.closest('[data-disc-wish-accept]'))) {
+      el.disabled = true;
+      api.discoverWishAccept(el.dataset.discWishAccept).then(() => {
+        toast('Playlist wird in Jellyfin angelegt, die Songs werden geladen');
+        renderDiscover();
+      }, (err) => {
+        toast(`Fehler: ${err.message}`);
+        el.disabled = false;
+      });
+      return true;
+    }
+    if ((el = t.closest('[data-gap-all]'))) {
+      body.querySelectorAll(`[data-gap-artist="${CSS.escape(el.dataset.gapAll)}"]`).forEach((c) => (c.checked = true));
+      return true;
+    }
+    if ((el = t.closest('[data-gap-accept]'))) {
+      const albums = [...body.querySelectorAll('[data-gap-album]:checked')].map((x) => x.dataset.gapAlbum);
+      if (!albums.length) return toast('Keine Alben markiert'), true;
+      el.disabled = true;
+      api.discoverAccept({ albums }).then((r) => {
+        toast(`${r.albums} Alben werden geladen – Playlist „Entdeckt (KI)“`);
+        renderDiscover();
+      }, (err) => {
+        toast(`Fehler: ${err.message}`);
+        el.disabled = false;
+      });
+      return true;
+    }
+    return false;
   }
 
   // --- Verwalten: alle Jellyfin-Playlists (auch selbst angelegte) ---------------
@@ -1427,6 +1649,7 @@ export function libraryView(initialTab, message) {
         el.disabled = false;
       }
     };
+    if (tab === 'discover' && discoverClick(t)) return;
     let el;
     if ((el = t.closest('[data-sp-sync]'))) {
       act(el, () => api.syncLink(el.dataset.spSync), 'Sync an – Songs werden geladen, die Playlist erscheint in Jellyfin');

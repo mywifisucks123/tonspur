@@ -168,6 +168,11 @@ export async function searchPlaylists(q, limit = 25) {
   }));
 }
 
+export async function searchAlbums(q, limit = 10) {
+  const r = await cached(`/search/album?q=${encodeURIComponent(q)}&limit=${limit}`, 24 * 60 * 60 * 1000);
+  return (r.data ?? []).map(mapAlbum);
+}
+
 export async function searchTracks(q, limit = 10) {
   const r = await cached(`/search?q=${encodeURIComponent(q)}&limit=${limit}`, 30 * 60 * 1000);
   return r.data.map((t) => mapTrack(t));

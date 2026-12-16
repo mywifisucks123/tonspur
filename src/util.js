@@ -167,5 +167,7 @@ export function backgroundValue(fn, { maxAge = 10 * 60 * 1000, wait = 3000 } = {
     invalidate() {
       at = 0;
     },
+    /** Letzter Stand ohne Neuberechnung (oder null). */
+    peek: () => value,
   };
 }

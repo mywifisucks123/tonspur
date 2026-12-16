@@ -198,6 +198,8 @@ export async function trackIndex({ maxAge = 30000 } = {}) {
   if (indexCache && Date.now() - indexCache.at < maxAge) return indexCache;
   const uid = await userId();
   const byTitle = new Map();
+  const artistCount = new Map(); // Künstlername (normalisiert) → {name, count}
+  const albumKeys = new Set(); // "künstler|album" (normalisiert, ohne Zusätze wie Deluxe)
   const parent = await scope();
   for (let start = 0; ; start += 1000) {
     const res = await jf(
@@ -210,6 +212,13 @@ export async function trackIndex({ maxAge = 30000 } = {}) {
       const k = norm(t.title);
       if (!byTitle.has(k)) byTitle.set(k, []);
       byTitle.get(k).push(t);
+      for (const name of i.Artists?.length ? i.Artists : [i.AlbumArtist].filter(Boolean)) {
+        const a = artistCount.get(norm(name)) ?? { name, count: 0 };
+        a.count++;
+        artistCount.set(norm(name), a);
+        if (i.Album) albumKeys.add(`${norm(name)}|${albumKey(i.Album)}`);
+      }
+      if (i.AlbumArtist && i.Album) albumKeys.add(`${norm(i.AlbumArtist)}|${albumKey(i.Album)}`);
     }
     if (!list.length || start + list.length >= (res.TotalRecordCount ?? 0)) break;
   }
@@ -217,8 +226,36 @@ export async function trackIndex({ maxAge = 30000 } = {}) {
     at: Date.now(),
     size: [...byTitle.values()].reduce((n, l) => n + l.length, 0),
     find: (track) => (byTitle.get(norm(track.title)) ?? []).find((c) => matches(track, c)) ?? null,
+    /** Künstler nach Anzahl Songs in der Bibliothek */
+    artists: () => [...artistCount.values()].sort((a, b) => b.count - a.count),
+    artistSongs: (name) => artistCount.get(norm(name))?.count ?? 0,
+    hasAlbum: (artist, album) => albumKeys.has(`${norm(artist)}|${albumKey(album)}`),
   };
   return indexCache;
+}
+
+/** Albumtitel vergleichbar machen: Zusätze wie (Deluxe Edition), [Remastered 2011] weg. */
+export function albumKey(title = '') {
+  return norm(String(title).replace(/\s*[([][^)\]]*[)\]]\s*/g, ' ').replace(/\s+-\s+(deluxe|remaster|expanded|anniversary|special).*$/i, ''));
+}
+
+/** Meistgehörte Künstler in Jellyfin (Wiedergaben in Finamp, Manet & Co.). */
+export async function mostPlayedArtists(limit = 40) {
+  const uid = await userId();
+  const parent = await scope();
+  const res = await jf(
+    `/Items?userId=${uid}&Recursive=true&IncludeItemTypes=Audio&Filters=IsPlayed&SortBy=PlayCount&SortOrder=Descending&Limit=500&EnableImages=false${parent}`,
+    { timeout: 60000 },
+  );
+  const plays = new Map();
+  for (const i of res?.Items ?? []) {
+    const name = i.Artists?.[0] ?? i.AlbumArtist;
+    if (!name) continue;
+    const a = plays.get(norm(name)) ?? { name, plays: 0 };
+    a.plays += i.UserData?.PlayCount ?? 1;
+    plays.set(norm(name), a);
+  }
+  return [...plays.values()].sort((a, b) => b.plays - a.plays).slice(0, limit);
 }
 
 export function streamUrl(id) {
