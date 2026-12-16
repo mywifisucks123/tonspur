@@ -400,8 +400,10 @@ async function buildOnce(id) {
     wanted = [...current, ...s.history.filter((t) => !now.has(key(t)))];
   }
 
-  // Bibliothek einmal komplett laden und im Speicher abgleichen (höchstens 30 s alt)
-  const index = await jellyfin.trackIndex();
+  // Bibliothek einmal komplett laden und im Speicher abgleichen. Neue Songs kommen erst nach
+  // einem Jellyfin-Scan dazu – danach wird der Index ohnehin verworfen (forgetMatches). Früher
+  // galt er nur 30 s: Ein Durchlauf über alle Playlists lud so die ganze Bibliothek dutzendfach.
+  const index = await jellyfin.trackIndex({ maxAge: 10 * 60 * 1000 });
   const ids = [];
   const names = new Map();
   let pending = 0;

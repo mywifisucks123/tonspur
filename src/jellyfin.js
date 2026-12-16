@@ -803,7 +803,7 @@ export async function localPath(jfPath) {
 }
 
 export async function ping() {
-  const info = await jf('/System/Info', { timeout: 4000 });
+  const info = await jf('/System/Info', { timeout: 10000 }); // ausgelastet ≠ weg
   return { ok: true, version: info?.Version ?? null, name: info?.ServerName ?? null };
 }
 
