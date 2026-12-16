@@ -1,5 +1,6 @@
 // Jellyfin: Bibliothek durchsuchen, Songs streamen, Scan anstoßen.
 import { randomBytes } from 'node:crypto';
+import fs from 'node:fs/promises';
 import path from 'node:path';
 import { config } from './config.js';
 import { exists } from './media.js';
@@ -16,19 +17,24 @@ export function authHeaders() {
   };
 }
 
-async function jf(path, { method = 'GET', timeout = 8000, body, token } = {}) {
-  if (!apiKey) throw new HttpError(503, 'JELLYFIN_API_KEY fehlt');
+async function jf(path, { method = 'GET', timeout = 8000, body, token, auth } = {}) {
+  if (!apiKey && !auth) throw new HttpError(503, 'JELLYFIN_API_KEY fehlt');
   const res = await fetch(BASE + path, {
     method,
     headers: {
-      ...(token ? tokenHeaders(token) : authHeaders()),
+      ...(auth ?? (token ? tokenHeaders(token) : authHeaders())),
       Accept: 'application/json',
       ...(body ? { 'Content-Type': 'application/json' } : {}),
     },
     body: body ? JSON.stringify(body) : undefined,
     signal: AbortSignal.timeout(timeout),
   });
-  if (!res.ok) throw new HttpError(res.status === 401 ? 502 : res.status, `Jellyfin ${res.status} ${path}`);
+  if (!res.ok) {
+    // Pfad ohne Abfrage-Teil melden (dort können Geheimnisse stehen, z. B. secret=)
+    const err = new HttpError(res.status === 401 ? 502 : res.status, `Jellyfin ${res.status} ${path.split('?')[0]}`);
+    err.jfStatus = res.status;
+    throw err;
+  }
   if (res.status === 204) return null;
   const text = await res.text();
   return text ? JSON.parse(text) : null;
@@ -245,9 +251,13 @@ export async function reportMediaUpdated(updates) {
 }
 
 /** Läuft gerade der Bibliotheksscan von Jellyfin (geplante Aufgabe "Medienbibliothek scannen")? */
+let scanState = null;
 export async function libraryScanRunning() {
+  if (scanState && Date.now() - scanState.at < 20000) return scanState.running;
   const tasks = (await jf('/ScheduledTasks', { timeout: 10000 })) ?? [];
-  return tasks.some((t) => (t.Key === 'RefreshLibrary' || /scan media library|medienbibliothek/i.test(t.Name ?? '')) && t.State && t.State !== 'Idle');
+  const running = tasks.some((t) => (t.Key === 'RefreshLibrary' || /scan media library|medienbibliothek/i.test(t.Name ?? '')) && t.State && t.State !== 'Idle');
+  scanState = { at: Date.now(), running };
+  return running;
 }
 
 /** Kompletter Scan aller Bibliotheken – NUR für den manuellen Knopf, nie automatisch. */
@@ -296,6 +306,123 @@ export async function refreshItem(id) {
     `/Items/${encodeURIComponent(id)}/Refresh?MetadataRefreshMode=FullRefresh&ImageRefreshMode=None&ReplaceAllMetadata=false&ReplaceAllImages=false`,
     { method: 'POST', timeout: 15000 },
   );
+}
+
+// --- Sitzung als du (Quick Connect) -------------------------------------------------
+// Name und Freigabe einer Playlist (POST/GET /Playlists/{id}) kann Jellyfin nur im Namen eines
+// Benutzers ändern – mit dem API-Schlüssel ist die Benutzer-ID leer und Jellyfin wirft eine
+// Exception. Deshalb meldest du Tonspur einmal per Quick Connect an. Gespeichert wird nur der
+// Zugangstoken, nur auf dem Server (Datei mit Rechten 600), nie im Browser oder Log. Genutzt
+// wird er ausschließlich für Name und Freigabe deiner eigenen Playlists.
+
+const SESSION_FILE = path.join(config.dataDir, 'jellyfin-session.json');
+const CLIENT_VERSION = '1.17.0';
+const sessionAuth = (token) => ({
+  Authorization: `MediaBrowser Client="Tonspur", Device="Tonspur-Server", DeviceId="tonspur-playlist-session", Version="${CLIENT_VERSION}"${token ? `, Token="${token}"` : ''}`,
+});
+/** @type {null | {token: string, userId: string, userName: string, connectedAt: number, invalid?: boolean}} */
+let session = null;
+let qc = null; // laufende Quick-Connect-Anmeldung (Secret bleibt hier im Speicher)
+
+export async function initSession() {
+  session = await readJson(SESSION_FILE, null);
+  if (session) await fs.chmod(SESSION_FILE, 0o600).catch(() => {});
+}
+
+async function saveSession() {
+  if (!session) return fs.rm(SESSION_FILE, { force: true });
+  await fs.mkdir(path.dirname(SESSION_FILE), { recursive: true });
+  await fs.writeFile(SESSION_FILE, JSON.stringify(session), { mode: 0o600 });
+  await fs.chmod(SESSION_FILE, 0o600);
+}
+
+/** Für die Oberfläche – ohne Token. */
+export function sessionStatus() {
+  return {
+    connected: Boolean(session?.token) && !session?.invalid,
+    invalid: Boolean(session?.invalid),
+    userName: session?.userName ?? null,
+    connectedAt: session?.connectedAt ?? null,
+    quickConnect: qc ? { state: qc.state, code: qc.state === 'waiting' ? qc.code : null, error: qc.error ?? null, expiresAt: qc.expiresAt } : null,
+  };
+}
+
+const playlistUserId = () => userId(); // Besitzer deiner Playlists = der Benutzer, mit dem Tonspur arbeitet
+
+export async function quickConnectStart() {
+  const enabled = await jf('/QuickConnect/Enabled', { auth: sessionAuth() }).catch(() => null);
+  if (enabled !== true) {
+    throw new HttpError(409, 'Quick Connect ist in Jellyfin ausgeschaltet: Dashboard → Allgemein → „Quick Connect aktivieren“, speichern, dann erneut versuchen');
+  }
+  const r = await jf('/QuickConnect/Initiate', { method: 'POST', auth: sessionAuth(), timeout: 15000 });
+  if (!r?.Secret || !r?.Code) throw new HttpError(502, 'Jellyfin hat keinen Quick-Connect-Code geliefert');
+  qc = { secret: r.Secret, code: r.Code, state: 'waiting', expiresAt: Date.now() + 10 * 60 * 1000 };
+  pollQuickConnect(qc);
+  return sessionStatus();
+}
+
+async function pollQuickConnect(run) {
+  while (qc === run && run.state === 'waiting') {
+    if (Date.now() > run.expiresAt) {
+      Object.assign(run, { state: 'expired', error: 'Code abgelaufen – bitte neu starten' });
+      return;
+    }
+    await new Promise((r) => setTimeout(r, Number(process.env.QC_POLL_MS) || 3000));
+    try {
+      const st = await jf(`/QuickConnect/Connect?secret=${encodeURIComponent(run.secret)}`, { auth: sessionAuth() });
+      if (!st?.Authenticated) continue;
+      const auth = await jf('/Users/AuthenticateWithQuickConnect', { method: 'POST', auth: sessionAuth(), body: { Secret: run.secret }, timeout: 15000 });
+      const expected = await playlistUserId();
+      if (!auth?.AccessToken || auth.User?.Id !== expected) {
+        // Falscher Benutzer bestätigt: Sitzung gleich wieder abmelden, nichts speichern
+        if (auth?.AccessToken) await jf('/Sessions/Logout', { method: 'POST', auth: sessionAuth(auth.AccessToken) }).catch(() => {});
+        const want = (await jf('/Users').catch(() => []))?.find?.((u) => u.Id === expected)?.Name ?? 'deinem Benutzer';
+        Object.assign(run, { state: 'error', error: `Bestätigt wurde mit „${auth?.User?.Name ?? '?'}“ – bitte mit „${want}“ bestätigen` });
+        return;
+      }
+      session = { token: auth.AccessToken, userId: auth.User.Id, userName: auth.User.Name, connectedAt: Date.now() };
+      await saveSession();
+      Object.assign(run, { state: 'connected', secret: null });
+      log('jellyfin', `Mit Jellyfin verbunden als ${auth.User.Name} (Quick Connect)`);
+      onSessionChange.forEach((fn) => fn());
+      return;
+    } catch (err) {
+      if (err.jfStatus === 401 || err.jfStatus === 404) {
+        Object.assign(run, { state: 'expired', error: 'Code abgelaufen – bitte neu starten' });
+        return;
+      }
+      // kurzer Netzwerkfehler: weiter warten
+    }
+  }
+}
+
+const onSessionChange = [];
+/** Wird aufgerufen, sobald neu verbunden wurde (z. B. um pausierte Playlists freizugeben). */
+export const whenConnected = (fn) => onSessionChange.push(fn);
+
+export async function disconnect() {
+  if (session?.token && !session.invalid) await jf('/Sessions/Logout', { method: 'POST', auth: sessionAuth(session.token) }).catch(() => {});
+  session = null;
+  qc = null;
+  await saveSession();
+}
+
+/** Anfrage im Namen deines Benutzers. Ungültig/widerrufen → einmal merken, keine Wiederholung. */
+async function asMe(path, opts = {}) {
+  if (!session?.token || session.invalid) {
+    throw Object.assign(new HttpError(428, session?.invalid ? 'Jellyfin-Zugang ungültig – unter Status neu verbinden' : 'Nicht mit Jellyfin verbunden – unter Status „Mit Jellyfin verbinden“'), { needsConnect: true });
+  }
+  try {
+    return await jf(path, { ...opts, auth: sessionAuth(session.token) });
+  } catch (err) {
+    if (err.jfStatus === 401 || err.jfStatus === 403) {
+      session.invalid = true;
+      await saveSession();
+      log('jellyfin', 'Jellyfin-Zugang ungültig oder widerrufen – bitte unter Status neu verbinden');
+      throw Object.assign(new HttpError(428, 'Jellyfin-Zugang ungültig – unter Status neu verbinden'), { needsConnect: true });
+    }
+    throw err;
+  }
 }
 
 // --- Hilfskonto für ausgeblendete Playlists -------------------------------------
@@ -417,7 +544,8 @@ export async function allPlaylists() {
 
 /** Aktuelle Freigabe laut Jellyfin (10.9+), oder null, wenn die Version das nicht kann. */
 export async function playlistShare(id) {
-  const p = await pjf(id, `/Playlists/${encodeURIComponent(id)}`).catch(() => null);
+  // Eigene Playlists: nur mit deiner Sitzung lesbar (Fehler werden weitergereicht, z. B. needsConnect)
+  const p = hiddenIds.has(id) ? await pjf(id, `/Playlists/${encodeURIComponent(id)}`) : await asMe(`/Playlists/${encodeURIComponent(id)}`);
   if (!p) return null;
   const self = await userId();
   const shared = (p.Shares ?? []).map((s) => s.UserId);
@@ -463,7 +591,9 @@ export async function updatePlaylist(id, { name, share } = {}) {
   const body = {};
   if (name) body.Name = name;
   if (share) Object.assign(body, await shareFields(share, hiddenIds.has(id)));
-  await pjf(id, `/Playlists/${encodeURIComponent(id)}`, { method: 'POST', body, timeout: 15000 });
+  const p = `/Playlists/${encodeURIComponent(id)}`;
+  if (hiddenIds.has(id)) await pjf(id, p, { method: 'POST', body, timeout: 15000 });
+  else await asMe(p, { method: 'POST', body, timeout: 15000 });
 }
 
 /**
@@ -471,9 +601,13 @@ export async function updatePlaylist(id, { name, share } = {}) {
  * wird sie unter dem Hilfskonto neu angelegt (gleicher Name, Songs, Bild) und die alte gelöscht.
  * Liefert die (ggf. neue) Playlist-ID.
  */
-export async function applyShare(id, share) {
+export async function applyShare(id, share, { allowMove = true } = {}) {
   let target = id;
-  if (share?.public === false && share.hideSelf && !hiddenIds.has(id)) target = await moveToOwner(id);
+  if (share?.public === false && share.hideSelf && !hiddenIds.has(id)) {
+    // Neu anlegen + alte löschen nur auf deinen ausdrücklichen Klick, nie im automatischen Abgleich
+    if (!allowMove) throw new HttpError(409, 'Ausblenden braucht deinen Klick im Tab Verwalten – automatisch wird keine Playlist neu angelegt');
+    target = await moveToOwner(id);
+  }
   await updatePlaylist(target, { share });
   return target;
 }
@@ -675,6 +809,7 @@ export async function ping() {
 
 // Nur für Tests: Zwischenspeicher leeren
 export function _resetCaches() {
+  scanState = null;
   mapping = null;
   library = null;
   userIdPromise = undefined;

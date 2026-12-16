@@ -136,6 +136,8 @@ export async function queueStatus() {
   const out = new Map();
   for (const [uuid, item] of Object.entries(res?.queue ?? {})) {
     out.set(uuid, {
+      title: item.title ?? '',
+      artist: item.artist ?? '',
       status: item.status ?? 'inQueue',
       progress: Number(item.progress ?? 0),
       size: item.size ?? 0,
@@ -152,6 +154,11 @@ export async function queueStatus() {
     });
   }
   return out;
+}
+
+/** Einen Eintrag aus der Deemix-Warteschlange entfernen (die Datei bleibt). */
+export async function removeFromQueue(uuid) {
+  await call(`/api/removeFromQueue?uuid=${encodeURIComponent(uuid)}`, { method: 'POST', body: { uuid }, timeout: 15000 });
 }
 
 export async function ping() {

@@ -112,11 +112,17 @@ Auf spotify.com/account/privacy den „Erweiterten Streamingverlauf“ anfordern
 30 4 * * * /home/tim/tonspur/scripts/backup.sh /mnt/backup >> /home/tim/tonspur/backup.log 2>&1
 ```
 
+Deemix-Warteschlange: Deemix liefert bei jeder Abfrage die komplette Warteschlange inklusive aller fertigen Einträge (bei 16.000 Einträgen ≈ 19 MB). Tonspur fragt deshalb nur alle 15 s (`DEEMIX_POLL_MS`) und räumt fertige Einträge in Paketen zu 100 pro Minute weg – erst, wenn der Song dauerhaft in `data/downloaded.json` steht und die Datei existiert. Fehlgeschlagene und laufende Einträge bleiben. Die Dublettenprüfung nutzt diese Liste statt der Deemix-Warteschlange; ein aufgeräumter Song wird also nicht erneut geladen. Löscht das Aufräumen einen Song, fliegt er auch aus der Liste.
+
 ## Playlists verwalten (Bibliothek → Verwalten)
 
 Alle Jellyfin-Playlists an einer Stelle – gesyncte und selbst angelegte (z. B. in Manet oder Finamp): Freigaben, Umbenennen, Löschen, Cover zurücksetzen, Filter nach Quelle. Eigene Namen und Cover bleiben bei gesyncten Playlists erhalten, auch wenn sie in einer App geändert wurden („Name ↺“ / „Cover ↺“ holt das Original zurück). Gesyncte Playlists in Tonspur löschen – in einer App gelöscht, legt der Sync sie neu an.
 
 Für dich ausblenden: In den Freigaben stehst du selbst als „(du)“. Tippst du dich ab, legt Tonspur die Playlist unter einem unsichtbaren Hilfskonto („Tonspur“, im Login versteckt, kein Admin) neu an – gleicher Name, Songs und Cover – und gibt sie nur den gewählten Nutzern frei. Jellyfin zeigt dem Besitzer einer Playlist sie immer an; deshalb der Umzug. Tonspur selbst zeigt und pflegt ausgeblendete Playlists weiter. Name des Kontos: `JELLYFIN_HIDDEN_OWNER`.
+
+Mit Jellyfin verbinden (einmalig, Pflicht für Name und Freigabe): Jellyfin ändert Name und Freigabe einer Playlist nur im Namen eines Benutzers – der API-Schlüssel hat keinen (Fehler „Guid can't be empty“). Deshalb unter Bibliothek → Status „Mit Jellyfin verbinden“: Tonspur zeigt einen Code, den du in Jellyfin als tim unter Profil → Quick Connect bestätigst. Vorher im Jellyfin-Dashboard unter Allgemein „Quick Connect aktivieren“. Tonspur prüft, dass wirklich tim bestätigt hat, und speichert nur den Zugangstoken in `data/jellyfin-session.json` (Rechte 600, nie im Browser oder Log). Genutzt wird er nur für Name und Freigabe deiner eigenen Playlists, alles andere läuft weiter über den API-Schlüssel. Wird der Zugang widerrufen, zeigt Tonspur „Neu verbinden“ und versucht nichts erneut.
+
+Schreiben nur bei echter Änderung: Name, Freigabe und Songs werden vorher mit dem Stand in Jellyfin verglichen. Scheitert ein Schreibversuch, gibt es höchstens 3 Versuche (nach 2 und 10 Minuten), danach pausiert die Playlist sichtbar, bis sie sich ändert oder du „Jetzt synchronisieren“ tippst. Während Jellyfin die Bibliothek scannt, wartet der Abgleich und läuft danach genau einmal. Der automatische Abgleich legt nie eine Playlist neu an oder löscht eine – IDs bleiben.
 
 Freigaben: Pro Playlist festlegen, welche Jellyfin-Nutzer sie sehen: „Alle“ oder einzelne Nutzer (nur lesen). Dazu eine Voreinstellung für neu angelegte Playlists („alle“ oder „nur ich“). Braucht Jellyfin 10.9 oder neuer. Die Songs selbst sehen weiterhin alle Nutzer mit Zugriff auf die Musikbibliothek.
 

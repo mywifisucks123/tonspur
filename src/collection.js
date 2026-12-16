@@ -282,7 +282,7 @@ async function collectMissing() {
  * verkleinert oder entfernt, fallen ihre überzähligen Songs so automatisch heraus.
  */
 async function rebuildQueue() {
-  const index = await jellyfin.trackIndex({ maxAge: 60000 }).catch(() => null);
+  const index = await jellyfin.trackIndex({ maxAge: 5 * 60 * 1000 }).catch(() => null);
   const lists = [];
   // Zusätzliche Listen (z. B. Spotify-Historie) kommen vor allen Kategorien
   for (const [id, name] of Object.entries(state.extra ?? {})) {
@@ -304,6 +304,7 @@ async function rebuildQueue() {
     if (index?.find(t)) return; // schon in der Bibliothek
     const job = downloads.get(`track:${t.id}`);
     if (job && job.status !== 'failed') return; // läuft schon oder ist fertig
+    if (downloads.isDone(`track:${t.id}`)) return; // früher schon fertig geladen (dauerhafte Liste)
     queue.push({ id: t.id, cat: catId });
   };
   // "Vorgezogene" Listen ganz nach vorn, in der gewählten Reihenfolge, jeweils komplett

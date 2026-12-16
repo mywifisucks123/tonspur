@@ -83,6 +83,7 @@ api.post('/sync/:id', async (req, res) => {
   res.json(sync.get(req.params.id));
 });
 api.post('/sync/:id/run', async (req, res) => {
+  sync.resetFailures(req.params.id); // manuell = neuer Anlauf, auch nach 3 Fehlversuchen
   if (!sync.get(req.params.id).enabled) throw new HttpError(400, 'Sync ist für diese Playlist aus');
   await sync.refresh(req.params.id);
   res.json(sync.get(req.params.id));
@@ -114,11 +115,12 @@ api.get('/playlists', async (_req, res) => {
         syncId: synced?.id ?? null,
         customName: synced?.customName ?? null,
         coverLocked: Boolean(synced?.coverLocked),
-        share: (await jellyfin.playlistShare(p.id)) ?? synced?.share ?? null,
+        share: await jellyfin.playlistShare(p.id).catch(() => null),
+        writeError: synced?.writeError ?? null,
       };
     }),
   );
-  res.json(out);
+  res.json({ playlists: out, session: jellyfin.sessionStatus() });
 });
 const synced = (jfId) => sync.byJellyfinId(jfId);
 api.get('/playlists/duplicates', async (_req, res) => res.json(await sync.duplicates()));
@@ -235,6 +237,14 @@ api.post('/artists/:id', async (req, res) => res.json(await artists.update(req.p
 api.delete('/artists/:id', async (req, res) => res.json(await artists.remove(req.params.id)));
 
 // Download-Übersicht
+// Jellyfin-Verbindung (Quick Connect) für Name und Freigabe deiner Playlists – der Token verlässt den Server nie
+api.get('/jellyfin/session', (_req, res) => res.json(jellyfin.sessionStatus()));
+api.post('/jellyfin/connect', async (_req, res) => res.json(await jellyfin.quickConnectStart()));
+api.post('/jellyfin/disconnect', async (_req, res) => {
+  await jellyfin.disconnect();
+  res.json(jellyfin.sessionStatus());
+});
+
 // Jellyfin-Aktualisierung: Stand und manueller Komplett-Scan
 api.get('/library/scan-status', (_req, res) => res.json(scan.status()));
 api.post('/library/full-scan', async (_req, res) => res.json(await scan.fullScan()));
@@ -461,6 +471,7 @@ app.use((req, res, next) => {
 
 await settings.init();
 await jellyfin.initOwner();
+await jellyfin.initSession();
 await Promise.all([favorites.init(), downloads.init(), scan.init(), resolver.init(), soundcloud.init(), imports.init(), spotify.init()]);
 await Promise.all([sync.init(), cleanup.init(), upgrade.init(), lyrics.init(), collection.init(), history.init(), artists.init()]);
 

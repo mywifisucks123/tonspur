@@ -451,6 +451,9 @@ export async function playlistView(id, source = 'dz') {
                   ? `Neue Songs kommen dazu, bei ${origin} entfernte bleiben in Jellyfin (hinten angehängt).`
                   : `Exakte Kopie: bei ${origin} entfernte Songs fliegen auch in Jellyfin raus. Gut für Charts.`
               }</div>
+              ${syncState.writeError && syncState.writeError.reason !== 'reconnect' ? `<p class="warn">Schreiben in Jellyfin fehlgeschlagen (${esc(syncState.writeError.op)}, ${syncState.writeError.attempts}/3${syncState.writeError.paused ? ', pausiert' : ''}): ${esc(syncState.writeError.message)}. „Jetzt abgleichen“ versucht es neu.</p>` : ''}
+              ${syncState.writeError?.reason === 'reconnect' ? '<p class="warn">Name/Freigabe warten auf die Jellyfin-Verbindung (Status → Mit Jellyfin verbinden).</p>' : ''}
+              ${syncState.waitingForScan ? '<div class="sync-hint">Jellyfin scannt gerade – der Abgleich folgt danach.</div>' : ''}
               <button class="btn small sync-run" data-sync-run="${esc(syncId)}">Jetzt abgleichen</button>
               ${syncState.coverLocked ? `<button class="btn small sync-run" data-cover-reset="${esc(syncId)}">Eigenes Cover zurücksetzen</button>` : ''}`
             : ''
@@ -1035,21 +1038,21 @@ export function libraryView(initialTab, message) {
 
   async function renderManage() {
     body.innerHTML = skeleton(4);
-    const [users, playlists, st, dupes] = await Promise.all([api.users(), api.playlists(), api.settings(), api.duplicates().catch(() => [])]);
+    const [users, pl, st, dupes] = await Promise.all([api.users(), api.playlists(), api.settings(), api.duplicates().catch(() => [])]);
     if (tab !== 'manage') return;
     // Doppelte nicht in der Liste zeigen – sie stehen oben im Hinweis
     const dupeIds = new Set(dupes.map((d) => d.id));
-    body.manageState = { users, playlists: playlists.filter((p) => !dupeIds.has(p.jellyfinId)), st, dupes };
+    body.manageState = { users, playlists: pl.playlists.filter((p) => !dupeIds.has(p.jellyfinId)), st, dupes, session: pl.session };
     drawManage();
   }
 
   function drawManage() {
-    const { users, playlists, st, dupes } = body.manageState;
+    const { users, playlists, st, dupes, session } = body.manageState;
     const present = new Set(playlists.map((p) => p.source));
     const q = manageQuery.trim().toLowerCase();
     const list = playlists.filter((p) => (manageFilter === 'Alle' || p.source === manageFilter) && (!q || p.name.toLowerCase().includes(q)));
     const chips = (p) => {
-      if (!p.share) return '<div class="panel-sub">Freigaben brauchen Jellyfin 10.9+</div>';
+      if (!p.share) return `<div class="panel-sub">${session?.connected ? 'Freigabe nicht lesbar' : 'Freigabe erst nach „Mit Jellyfin verbinden“ (Status) sichtbar'}</div>`;
       const pub = p.share.public !== false;
       const on = new Set(p.share.users ?? []);
       const state = (u) => (pub ? 'implied' : (u.self ? !p.share.hideSelf : on.has(u.id)) ? 'on' : '');
@@ -1064,6 +1067,7 @@ export function libraryView(initialTab, message) {
           <div class="sp-title">${esc(p.name)}</div>
           <div class="sp-sub">${p.hidden && p.share?.hideSelf ? '<span class="hidden-badge">für dich ausgeblendet</span> ' : ''}${esc([p.source, p.count != null ? `${num(p.count)} ${p.count === 1 ? 'Song' : 'Songs'}` : null, p.customName ? 'eigener Name' : null, p.coverLocked ? 'eigenes Cover' : null].filter(Boolean).join(' · '))}</div>
           ${chips(p)}
+          ${p.writeError && p.writeError.reason !== 'reconnect' ? `<p class="warn">Schreiben fehlgeschlagen (${esc(p.writeError.op)}, ${p.writeError.attempts}/3${p.writeError.paused ? ', pausiert – „Jetzt abgleichen“ auf der Playlist-Seite startet neu' : ''}): ${esc(p.writeError.message)}</p>` : ''}
           <div class="mg-actions">
             <button data-pl-rename="${esc(p.jellyfinId)}">Umbenennen</button>
             ${p.customName ? `<button data-pl-name-reset="${esc(p.jellyfinId)}">Name ↺</button>` : ''}
@@ -1080,7 +1084,12 @@ export function libraryView(initialTab, message) {
           <button class="btn small primary-red" data-dupes-remove>Alle ${num(dupes.length)} löschen</button>
         </div>`
       : '';
-    body.innerHTML = html`${dupePanel}<div class="panel">
+    const connectPanel = session && !session.connected
+      ? html`<div class="panel warn-panel"><div class="panel-title">${session.invalid ? 'Jellyfin-Zugang ungültig' : 'Nicht mit Jellyfin verbunden'}</div>
+          <div class="panel-sub">Name und Freigabe deiner eigenen Playlists kann Tonspur nur ändern, wenn du es einmal per Quick Connect verbindest. Bis dahin bleiben sie unverändert.</div>
+          <a class="btn small primary-red" href="#/library/status">${session.invalid ? 'Neu verbinden' : 'Mit Jellyfin verbinden'}</a></div>`
+      : '';
+    body.innerHTML = html`${connectPanel}${dupePanel}<div class="panel">
         <div class="panel-title">Alle Playlists in Jellyfin</div>
         <div class="panel-sub">Auch die, die du in Manet, Finamp oder Jellyfin selbst anlegst. Freigaben, Namen und Cover, die du hier oder in einer App änderst, behält Tonspur bei. Tippst du dich selbst ab, wird die Playlist für dich ausgeblendet – hier in Tonspur bleibt sie sichtbar.</div>
         <div class="row-inline">Neue Playlists sehen
@@ -1212,12 +1221,13 @@ export function libraryView(initialTab, message) {
     box.className = 'extras';
     box.innerHTML = skeleton(2);
     body.append(box);
-    const [st, clean, up, ly, sc] = await Promise.all([
+    const [st, clean, up, ly, sc, js] = await Promise.all([
       api.settings(),
       api.cleanup().catch((err) => ({ error: err.message })),
       api.upgrade().catch((err) => ({ error: err.message })),
       api.lyrics().catch((err) => ({ error: err.message })),
       api.scanStatus().catch(() => null),
+      api.jellyfinSession().catch(() => null),
     ]);
     if (tab !== 'status') return;
     const dateFmt = (t) => new Date(t).toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit' });
@@ -1252,9 +1262,43 @@ export function libraryView(initialTab, message) {
         <button class="btn small" data-ntfy-save>Speichern</button>
         ${st.ntfy.url ? '<button class="btn small" data-ntfy-test>Test senden</button>' : `<button class="btn small" data-ntfy-suggest="${esc(suggestion)}">Vorschlag übernehmen</button>`}
       </div>`;
-    box.innerHTML = html`<div class="panel">${cleanPanel}</div><div class="panel">${upPanel}</div><div class="panel">${ntfyPanel}</div>
+    box.innerHTML = html`${js ? `<div class="panel" data-jf-session>${sessionPanel(js)}</div>` : ''}<div class="panel">${cleanPanel}</div><div class="panel">${upPanel}</div><div class="panel">${ntfyPanel}</div>
       <div class="panel">${lyricsPanel(ly)}</div>
       ${sc ? `<div class="panel">${scanPanel(sc)}</div>` : ''}`;
+  }
+
+  // Jellyfin-Verbindung per Quick Connect (für Name und Freigabe deiner Playlists)
+  function sessionPanel(js) {
+    const qc = js.quickConnect;
+    if (qc?.state === 'waiting') {
+      return html`<div class="panel-title">Mit Jellyfin verbinden</div>
+        <div class="qc-code">${esc(qc.code)}</div>
+        <div class="panel-sub">In Jellyfin (Web oder App) als <b>tim</b>: Profil → <b>Quick Connect</b> → diesen Code eingeben und bestätigen. Tonspur wartet …</div>`;
+    }
+    const note = qc?.state === 'error' || qc?.state === 'expired' ? `<p class="warn">${esc(qc.error)}</p>` : '';
+    if (js.connected) {
+      return html`<div class="panel-head"><div><div class="panel-title">Mit Jellyfin verbunden</div>
+        <div class="panel-sub">als ${esc(js.userName)} seit ${esc(new Date(js.connectedAt).toLocaleDateString('de-DE'))} – nur für Name und Freigabe deiner Playlists.</div></div>
+        <button class="btn small" data-jf-disconnect>Trennen</button></div>`;
+    }
+    return html`<div class="panel-title">${js.invalid ? 'Jellyfin-Zugang ungültig' : 'Mit Jellyfin verbinden'}</div>
+      <div class="panel-sub">${js.invalid ? 'Der Zugang wurde widerrufen oder ist abgelaufen. ' : ''}Name und Freigabe deiner Playlists kann Jellyfin nur im Namen deines Benutzers ändern. Die Anmeldung läuft per Quick Connect – ohne Passwort; der Zugang bleibt nur auf dem Server.</div>
+      ${note}
+      <button class="btn small primary-red" data-jf-connect>${js.invalid ? 'Neu verbinden' : 'Mit Jellyfin verbinden'}</button>`;
+  }
+
+  async function watchSession(box) {
+    for (;;) {
+      await new Promise((r) => setTimeout(r, 2000));
+      if (!box.isConnected) return;
+      const js = await api.jellyfinSession().catch(() => null);
+      if (!js) continue;
+      box.innerHTML = sessionPanel(js);
+      if (js.quickConnect?.state !== 'waiting') {
+        if (js.connected) toast(`Verbunden als ${js.userName}`);
+        return;
+      }
+    }
   }
 
   // Jellyfin-Aktualisierung: wann zuletzt, warum, was ist geplant
@@ -1507,6 +1551,21 @@ export function libraryView(initialTab, message) {
     } else if ((el = t.closest('[data-col-pause]'))) {
       const paused = Boolean(el.dataset.colPause);
       act(el, () => api.setCollection({ paused }), paused ? 'Pausiert' : 'Geht weiter');
+    } else if ((el = t.closest('[data-jf-connect]'))) {
+      el.disabled = true;
+      api
+        .jellyfinConnect()
+        .then((js) => {
+          const box = body.querySelector('[data-jf-session]');
+          box.innerHTML = sessionPanel(js);
+          watchSession(box);
+        })
+        .catch((err) => {
+          toast(`Fehler: ${err.message}`);
+          el.disabled = false;
+        });
+    } else if ((el = t.closest('[data-jf-disconnect]'))) {
+      if (confirm('Verbindung zu Jellyfin trennen? Name und Freigabe deiner Playlists werden dann nicht mehr geändert.')) act(el, () => api.jellyfinDisconnect(), 'Getrennt');
     } else if ((el = t.closest('[data-full-scan]'))) {
       if (confirm('Alle Jellyfin-Bibliotheken komplett scannen? Das kann bei vielen Songs eine Weile dauern und den Server auslasten.')) {
         act(el, () => api.fullScan(), (r) => (r.started ? 'Komplett-Scan gestartet' : r.reason));

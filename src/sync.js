@@ -8,6 +8,7 @@
 //
 // Schritt 1–2 laufen im festen Takt (SYNC_INTERVAL_HOURS), Schritt 3 zusätzlich nach jedem
 // Jellyfin-Scan – so wächst die Playlist mit, während Downloads fertig werden.
+import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { config } from './config.js';
 import * as cleanup from './cleanup.js';
@@ -16,6 +17,7 @@ import * as downloads from './downloads.js';
 import * as imports from './imports.js';
 import * as jellyfin from './jellyfin.js';
 import * as notify from './notify.js';
+import { createGuard, createScanGate, planWrites, shareKey as shareSig } from './playlistwrite.js';
 import * as settings from './settings.js';
 import * as soundcloud from './soundcloud.js';
 import * as spotify from './spotify.js';
@@ -60,16 +62,16 @@ export function status() {
       title = imp.title;
       cover = imp.coverSmall ?? imp.cover ?? null;
     } catch {}
-    const { history, lastIds, lastNames, settled, shareApplied, coverTag, coverUrl, jfName, ...rest } = s;
-    return { id, title, cover, mode: 'mirror', ...rest, share: shareOf(s), kept: history?.length ?? 0 };
+    const { history, lastIds, lastNames, settled, shareApplied, coverTag, coverUrl, jfName, writeFail, ...rest } = s;
+    return { id, title, cover, mode: 'mirror', ...rest, share: shareOf(s), kept: history?.length ?? 0, writeError: publicFail(writeFail), waitingForScan: scanGate.waiting().includes(id) };
   });
 }
 
 export function get(id) {
   const s = state[id] ?? { enabled: false };
   // Den Verlauf braucht die Oberfläche nicht, nur seine Größe
-  const { history, lastIds, lastNames, settled, shareApplied, coverTag, coverUrl, jfName, ...rest } = s;
-  return { mode: 'mirror', ...rest, share: state[id] ? shareOf(s) : undefined, kept: history?.length ?? 0 };
+  const { history, lastIds, lastNames, settled, shareApplied, coverTag, coverUrl, jfName, writeFail, ...rest } = s;
+  return { mode: 'mirror', ...rest, writeError: publicFail(writeFail), waitingForScan: scanGate.waiting().includes(id), share: state[id] ? shareOf(s) : undefined, kept: history?.length ?? 0 };
 }
 
 /**
@@ -310,11 +312,58 @@ export async function refresh(id) {
 }
 
 /** Jellyfin-Playlist auf den aktuellen Stand der Bibliothek bringen (ohne Spotify zu fragen). */
+/** Fehler für die Oberfläche: schlimmster Vorgang, ohne interne Signatur. */
+function publicFail(wf) {
+  const list = Object.entries(wf ?? {}).map(([op, f]) => ({ op, attempts: f.attempts, paused: f.paused, reason: f.reason ?? null, message: f.message, nextAt: f.nextAt ?? null, at: f.at }));
+  if (!list.length) return null;
+  return list.sort((a, b) => Number(b.paused) - Number(a.paused))[0];
+}
+
+// Schreiben nur bei echter Änderung, höchstens 3 Versuche, nie während eines Jellyfin-Scans
+const guard = createGuard();
+const scanGate = createScanGate({ isBusy: () => jellyfin.libraryScanRunning(), log: (t) => log('sync', t) });
+
+/** Vorgang (name/share/items) ausführen, Fehler pro Playlist zählen und ggf. pausieren. */
+async function guarded(s, label, op, sig, fn) {
+  if (!guard.allowed(s.writeFail?.[op], sig)) return false;
+  try {
+    await fn();
+    clearFail(s, op);
+    return true;
+  } catch (err) {
+    recordFail(s, label, op, sig, err);
+    return false;
+  }
+}
+function recordFail(s, label, op, sig, err) {
+  const f = guard.failure(s.writeFail?.[op], sig, err);
+  s.writeFail = { ...(s.writeFail ?? {}), [op]: f };
+  if (f.reason !== 'reconnect') log('sync', `${label}: ${op} schreiben fehlgeschlagen (${f.attempts}/3${f.paused ? ', pausiert' : ''}): ${err.message}`);
+}
+function clearFail(s, op) {
+  if (!s.writeFail) return;
+  delete s.writeFail[op];
+  if (!Object.keys(s.writeFail).length) delete s.writeFail;
+}
+/** Manueller Abgleich: Fehlerzähler zurücksetzen. */
+export function resetFailures(id) {
+  if (state[id]) delete state[id].writeFail;
+}
+// Nach "Mit Jellyfin verbinden": wegen fehlender Verbindung pausierte Vorgänge wieder erlauben
+jellyfin.whenConnected(() => {
+  for (const s of Object.values(state)) {
+    for (const [op, f] of Object.entries(s.writeFail ?? {})) if (f.reason === 'reconnect') clearFail(s, op);
+  }
+  save();
+  buildAll().catch(() => {});
+});
+const itemsSig = (ids) => createHash('sha1').update(ids.join(',')).digest('hex');
+
 // Nie zwei Aufbauten derselben Playlist gleichzeitig (sonst legen beide eine an)
 const building = new Map();
 export function build(id) {
   const prev = building.get(id) ?? Promise.resolve();
-  const next = prev.catch(() => {}).then(() => buildOnce(id));
+  const next = prev.catch(() => {}).then(() => scanGate.run(id, () => buildOnce(id), () => build(id)));
   building.set(id, next);
   next.finally(() => building.get(id) === next && building.delete(id)).catch(() => {});
   return next;
@@ -413,9 +462,10 @@ async function buildOnce(id) {
     s.shareApplied = shareKey;
     await save();
   } else {
-    if (await jellyfin.setPlaylistItems(s.jellyfinId, ids)) {
-      log('sync', `${playlist.title}: ${ids.length}/${wanted.length} Titel in Jellyfin`);
-    }
+    // Inhalt: setPlaylistItems vergleicht mit dem echten Stand und schreibt nur bei Änderung
+    await guarded(s, playlist.title, 'items', itemsSig(ids), async () => {
+      if (await jellyfin.setPlaylistItems(s.jellyfinId, ids)) log('sync', `${playlist.title}: ${ids.length}/${wanted.length} Titel in Jellyfin`);
+    });
     // Name: Tonspur merkt sich, welchen Namen es selbst gesetzt hat (jfName). Weicht der Name in
     // Jellyfin davon ab, hast du umbenannt (z. B. in Manet) – dann bleibt dein Name (customName).
     // Sonst folgt die Playlist dem Titel der Quelle (Spotify/Deezer umbenannt, Kategorie umbenannt).
@@ -426,20 +476,30 @@ async function buildOnce(id) {
       log('sync', `${playlist.title}: eigener Name „${currentName}“ erkannt – bleibt so`);
     }
     const wantedName = s.customName ?? playlist.title;
-    if (currentName !== wantedName) {
-      await jellyfin
-        .updatePlaylist(s.jellyfinId, { name: wantedName })
-        .then(() => (s.jfName = wantedName))
-        .catch((err) => log('sync', `Umbenennen: ${err.message}`));
+    if (planWrites({ wantedName, currentName }).name) {
+      await guarded(s, playlist.title, 'name', wantedName, async () => {
+        await jellyfin.updatePlaylist(s.jellyfinId, { name: wantedName });
+        s.jfName = wantedName;
+      });
     }
-    if (s.shareApplied !== shareKey) {
-      await jellyfin
-        .applyShare(s.jellyfinId, share)
-        .then((newId) => {
-          if (newId !== s.jellyfinId) movedTo(s, newId);
-          s.shareApplied = shareKey;
-        })
-        .catch((err) => log('sync', `Freigabe: ${err.message}`));
+    // Freigabe: mit dem echten Stand in Jellyfin vergleichen, nur bei Abweichung schreiben
+    const sig = shareSig(share);
+    if (guard.allowed(s.writeFail?.share, sig)) {
+      let actual = null;
+      try {
+        actual = await jellyfin.playlistShare(s.jellyfinId);
+      } catch (err) {
+        recordFail(s, playlist.title, 'share', sig, err);
+      }
+      if (actual) {
+        if (planWrites({ wantedShare: share, currentShare: actual }).share) {
+          await guarded(s, playlist.title, 'share', sig, async () => {
+            // automatisch nie neu anlegen/löschen – die ID bleibt
+            await jellyfin.applyShare(s.jellyfinId, share, { allowMove: false });
+          });
+        } else clearFail(s, 'share');
+        if (!s.writeFail?.share) s.shareApplied = shareKey;
+      }
     }
   }
   await applyCover(s, playlist);

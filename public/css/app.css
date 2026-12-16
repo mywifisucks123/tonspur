@@ -307,6 +307,7 @@ svg { display: block; }
 .share-row:last-child { border-bottom: 0; }
 .warn-panel { border-color: rgba(255, 159, 10, 0.5); }
 .chip-group { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+.qc-code { font-size: 34px; font-weight: 800; letter-spacing: 6px; margin: 12px 0 4px; font-variant-numeric: tabular-nums; }
 .dl-stats { display: grid; grid-template-columns: 1fr 1fr; gap: 14px 10px; }
 .dl-num { font-size: 26px; font-weight: 700; letter-spacing: -0.5px; }
 .dl-label { font-size: 13px; color: var(--text-2); }
@@ -722,3 +723,4 @@ svg { display: block; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
 }
+.sync-box .warn { color: #ff9f0a; font-size: 13px; margin: 8px 0 0; }

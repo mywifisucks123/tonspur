@@ -111,6 +111,9 @@ export const api = {
   addArtistsById: (items, top, radio) => request('/artists/by-id', { method: 'POST', body: { items, top, radio } }),
   scanStatus: () => request('/library/scan-status'),
   fullScan: () => request('/library/full-scan', { method: 'POST' }),
+  jellyfinSession: () => request('/jellyfin/session'),
+  jellyfinConnect: () => request('/jellyfin/connect', { method: 'POST' }),
+  jellyfinDisconnect: () => request('/jellyfin/disconnect', { method: 'POST' }),
   runSync: (id) => request(`/sync/${encodeURIComponent(id)}/run`, { method: 'POST' }),
   health: () => request('/health'),
 };

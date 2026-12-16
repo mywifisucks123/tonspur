@@ -10,6 +10,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { config } from './config.js';
+import * as downloads from './downloads.js';
 import * as favorites from './favorites.js';
 import * as jellyfin from './jellyfin.js';
 import * as notify from './notify.js';
@@ -90,6 +91,8 @@ export async function evaluate() {
         continue;
       }
       candidates.push({
+        title: item.Name,
+        artist: item.Artists?.[0] ?? item.AlbumArtist ?? '',
         id: item.Id,
         name: `${item.Artists?.[0] ?? item.AlbumArtist ?? ''} – ${item.Name}`,
         path: item.Path,
@@ -145,6 +148,7 @@ export async function run({ manual = false } = {}) {
         await removeFile(file);
         delete ledger[c.id];
         deleted.push(c.name);
+        downloads.forgetDone(c.title ?? '', c.artist ?? '');
         if (c.path) deletedPaths.push(c.path);
         log('cleanup', `gelöscht: ${c.name}`);
       } catch (err) {
