@@ -64,6 +64,9 @@ function counts() {
   return c;
 }
 
+/** Was sich ohne Bibliotheks-Scan sofort sagen lässt (läuft gerade, Zähler, Qualität). */
+export const liveStatus = () => ({ quality: deemix.quality(), running, counts: counts() });
+
 export async function status() {
   const low = await scan();
   return {

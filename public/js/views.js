@@ -1217,21 +1217,40 @@ export function libraryView(initialTab, message) {
 
   // --- Status: Aufräumen, Qualität, Push -------------------------------------
   async function renderExtras() {
+    // Jedes Panel erscheint für sich, sobald seine Daten da sind – ein langsames (z. B. Qualität
+    // bei großer Bibliothek) blockiert nicht mehr die anderen, allen voran die Jellyfin-Verbindung.
     const box = document.createElement('div');
     box.className = 'extras';
-    box.innerHTML = skeleton(2);
+    const slot = (attr = '') => `<div class="panel" ${attr}><div class="panel-sub muted">Lädt …</div></div>`;
+    box.innerHTML = slot('data-jf-session') + slot('data-x-clean') + slot('data-x-up') + slot('data-x-ntfy') + slot('data-x-lyrics') + slot('data-x-scan');
     body.append(box);
-    const [st, clean, up, ly, sc, js] = await Promise.all([
-      api.settings(),
-      api.cleanup().catch((err) => ({ error: err.message })),
-      api.upgrade().catch((err) => ({ error: err.message })),
-      api.lyrics().catch((err) => ({ error: err.message })),
-      api.scanStatus().catch(() => null),
-      api.jellyfinSession().catch(() => null),
-    ]);
-    if (tab !== 'status') return;
-    const dateFmt = (t) => new Date(t).toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit' });
-    const cleanPanel = clean.error
+    const fill = (sel, promise, render) =>
+      promise
+        .then((data) => {
+          const el = box.querySelector(sel);
+          if (!el || tab !== 'status') return;
+          const out = render(data);
+          if (out === null) el.remove();
+          else el.innerHTML = out;
+        })
+        .catch((err) => {
+          const el = box.querySelector(sel);
+          if (el) el.innerHTML = `<p class="warn">${esc(err.message)}</p>`;
+        });
+    fill('[data-jf-session]', api.jellyfinSession(), (js) => sessionPanel(js));
+    fill('[data-x-clean]', api.cleanup(), (clean) => cleanPanelHtml(clean));
+    fill('[data-x-up]', api.upgrade(), (up) => upPanelHtml(up));
+    fill('[data-x-ntfy]', api.settings(), (st) => ntfyPanelHtml(st));
+    fill('[data-x-lyrics]', api.lyrics(), (ly) => lyricsPanel(ly));
+    fill('[data-x-scan]', api.scanStatus(), (sc) => (sc ? scanPanel(sc) : null));
+  }
+
+  const computingHtml = (title) => `<div class="panel-title">${title}</div><div class="panel-sub muted">Wird im Hintergrund berechnet – gleich noch einmal öffnen.</div>`;
+  const dateFmt = (t) => new Date(t).toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit' });
+
+  function cleanPanelHtml(clean) {
+    if (clean.computing) return computingHtml('Aufräumen');
+    return clean.error
       ? `<p class="warn">${esc(clean.error)}</p>`
       : html`<div class="panel-head"><div><div class="panel-title">Aufräumen</div>
           <div class="panel-sub">Löscht Songs, die über einen Spotify-Sync kamen und seit ${clean.days} Tagen in keiner Playlist mehr stehen – z. B. aus den Charts gefallen. Favoriten, Songs in eigenen Playlists und kürzlich gehörte bleiben.</div></div>
@@ -1241,8 +1260,12 @@ export function libraryView(initialTab, message) {
         <div class="panel-sub">${clean.candidates.length ? `${clean.candidates.length} ${clean.candidates.length === 1 ? 'Song würde' : 'Songs würden'} ${clean.enabled ? 'beim nächsten Lauf' : 'jetzt'} gelöscht` : 'Gerade nichts zu löschen'}${clean.waiting ? ` · ${clean.waiting} warten (kürzlich aus Playlists gefallen)` : ''}${clean.lastRun ? ` · letzter Lauf ${dateFmt(clean.lastRun.at)}: ${clean.lastRun.deleted} gelöscht` : ''}</div>
         ${clean.candidates.length ? `<details><summary>Anzeigen</summary>${clean.candidates.map((c) => `<div>${esc(c.name)} <span class="muted">seit ${dateFmt(c.since)}</span></div>`).join('')}</details>` : ''}
         ${clean.enabled && clean.candidates.length ? '<button class="btn small" data-cleanup-run>Jetzt aufräumen</button>' : ''}`;
+  }
+
+  function upPanelHtml(up) {
+    if (up.computing) return computingHtml('Qualität');
     const c = up.counts ?? {};
-    const upPanel = up.error
+    return up.error
       ? `<p class="warn">${esc(up.error)}</p>`
       : html`<div class="panel-title">Qualität</div>
         <div class="panel-sub">${up.low ? `${up.low} ${up.low === 1 ? 'Song' : 'Songs'} unter 320 kbps (YouTube, SoundCloud, alte 128er).` : 'Alle Songs mindestens 320 kbps.'} Deemix lädt gerade: ${esc(up.quality?.name ?? '?')}.</div>
@@ -1254,17 +1277,17 @@ export function libraryView(initialTab, message) {
           ${c.failed || c.nomatch ? '<button class="btn small" data-upgrade-reset>Fehlgeschlagene erneut versuchen</button>' : ''}
         </div>
         ${up.quality?.bitrate < 3 ? '<p class="warn">Upgrade geht nur mit Deezer Premium (Deemix muss MP3 320 laden).</p>' : ''}`;
+  }
+
+  function ntfyPanelHtml(st) {
     const suggestion = `https://ntfy.sh/tonspur-${Math.random().toString(36).slice(2, 12)}`;
-    const ntfyPanel = html`<div class="panel-title">Push-Nachrichten</div>
+    return html`<div class="panel-title">Push-Nachrichten</div>
       <div class="panel-sub">Über die kostenlose App „ntfy“: neue Songs in Sync-Playlists, Fehler (z. B. Deezer-ARL abgelaufen), Aufräumen. In der App das Thema abonnieren – der Name ist wie ein Passwort, also nicht zu einfach.</div>
       <div class="row-inline"><input type="url" data-ntfy-url placeholder="${esc(suggestion)}" value="${esc(st.ntfy.url)}" autocomplete="off" autocapitalize="off" spellcheck="false"></div>
       <div class="row-buttons">
         <button class="btn small" data-ntfy-save>Speichern</button>
         ${st.ntfy.url ? '<button class="btn small" data-ntfy-test>Test senden</button>' : `<button class="btn small" data-ntfy-suggest="${esc(suggestion)}">Vorschlag übernehmen</button>`}
       </div>`;
-    box.innerHTML = html`${js ? `<div class="panel" data-jf-session>${sessionPanel(js)}</div>` : ''}<div class="panel">${cleanPanel}</div><div class="panel">${upPanel}</div><div class="panel">${ntfyPanel}</div>
-      <div class="panel">${lyricsPanel(ly)}</div>
-      ${sc ? `<div class="panel">${scanPanel(sc)}</div>` : ''}`;
   }
 
   // Jellyfin-Verbindung per Quick Connect (für Name und Freigabe deiner Playlists)

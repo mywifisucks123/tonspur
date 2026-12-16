@@ -21,7 +21,7 @@ import * as soundcloud from './soundcloud.js';
 import * as spotify from './spotify.js';
 import * as sync from './sync.js';
 import * as upgrade from './upgrade.js';
-import { HttpError, log } from './util.js';
+import { HttpError, backgroundValue, log } from './util.js';
 import * as yt from './ytdlp.js';
 
 const app = express();
@@ -206,7 +206,11 @@ api.get('/spotify/playlists', async (_req, res) => {
 // --- Einstellungen, Aufräumen, Qualität, Push -----------------------------------
 
 api.get('/settings', (_req, res) => res.json(settings.get()));
-api.post('/settings', async (req, res) => res.json(await settings.update(req.body ?? {})));
+api.post('/settings', async (req, res) => {
+  const r = await settings.update(req.body ?? {});
+  if (req.body?.cleanup) cleanupView.invalidate(); // andere Frist → neu auswerten
+  res.json(r);
+});
 api.post('/notify/test', async (_req, res) => {
   if (!settings.get().ntfy.url) throw new HttpError(400, 'Erst eine ntfy-Adresse eintragen');
   await notify.send('Tonspur', 'Test – Push-Nachrichten kommen an.', { tags: ['white_check_mark'] }).catch((err) => {
@@ -214,10 +218,21 @@ api.post('/notify/test', async (_req, res) => {
   });
   res.json({ ok: true });
 });
-api.get('/cleanup', async (_req, res) => res.json(await cleanup.status()));
-api.post('/cleanup/run', async (_req, res) => res.json(await cleanup.run({ manual: true })));
-api.get('/upgrade', async (_req, res) => res.json(await upgrade.status()));
-api.post('/upgrade', async (_req, res) => res.json(await upgrade.start()));
+// Aufräumen/Qualität gehen durch die ganze Bibliothek – im Hintergrund rechnen, letzten Stand sofort liefern
+const cleanupView = backgroundValue(() => cleanup.status(), { maxAge: 5 * 60 * 1000 });
+const upgradeView = backgroundValue(() => upgrade.status(), { maxAge: 15 * 60 * 1000 });
+api.get('/cleanup', async (_req, res) => res.json({ ...(await cleanupView.get()), ...cleanup.liveStatus() }));
+api.post('/cleanup/run', async (_req, res) => {
+  const r = await cleanup.run({ manual: true });
+  cleanupView.invalidate();
+  res.json(r);
+});
+api.get('/upgrade', async (_req, res) => res.json({ ...(await upgradeView.get()), ...upgrade.liveStatus() }));
+api.post('/upgrade', async (_req, res) => {
+  const r = await upgrade.start();
+  upgradeView.invalidate();
+  res.json(r);
+});
 // Spotify-Hörhistorie (Datenexport): ZIP oder JSON als Rohdaten hochladen
 api.post('/history/upload', express.raw({ type: () => true, limit: '500mb' }), async (req, res) => {
   if (!req.body?.length) throw new HttpError(400, 'Leere Datei');
@@ -267,6 +282,7 @@ api.get('/lyrics', (_req, res) => res.json(lyrics.status()));
 api.post('/lyrics/run', (req, res) => res.json(lyrics.start({ retryNone: Boolean(req.body?.retryNone) })));
 api.post('/upgrade/reset', async (_req, res) => {
   await upgrade.reset();
+  upgradeView.invalidate();
   res.json({ ok: true });
 });
 

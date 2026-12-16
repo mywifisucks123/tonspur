@@ -135,3 +135,37 @@ export function debounce(fn, ms) {
     t = setTimeout(() => fn(...args), ms);
   };
 }
+
+/**
+ * Teure Auswertung im Hintergrund: liefert sofort den letzten Stand (und frischt ihn auf, wenn
+ * älter als maxAge). Gibt es noch keinen, wird höchstens `wait` ms gewartet, sonst { computing: true }.
+ */
+export function backgroundValue(fn, { maxAge = 10 * 60 * 1000, wait = 3000 } = {}) {
+  let value = null;
+  let at = 0;
+  let running = null;
+  const refresh = () =>
+    (running ??= Promise.resolve()
+      .then(fn)
+      .then((v) => {
+        value = v;
+        at = Date.now();
+        return v;
+      })
+      .finally(() => {
+        running = null;
+      }));
+  return {
+    async get() {
+      if (value && Date.now() - at < maxAge) return value;
+      const p = refresh();
+      p.catch(() => {});
+      if (value) return value;
+      const r = await Promise.race([p, new Promise((res) => setTimeout(() => res(null), wait))]);
+      return r ?? { computing: true };
+    },
+    invalidate() {
+      at = 0;
+    },
+  };
+}

@@ -173,6 +173,9 @@ export async function run({ manual = false } = {}) {
   }
 }
 
+/** Ohne Bibliotheks-Scan: Einstellungen, letzter Lauf, läuft gerade. */
+export const liveStatus = () => ({ ...settings.get().cleanup, lastRun, running });
+
 export async function status() {
   const s = settings.get().cleanup;
   const preview = await evaluate();
