@@ -13,6 +13,7 @@ import { config } from './config.js';
 import * as favorites from './favorites.js';
 import * as jellyfin from './jellyfin.js';
 import * as notify from './notify.js';
+import * as scan from './scan.js';
 import * as settings from './settings.js';
 import { HttpError, debounce, log, norm, readJson, writeJson } from './util.js';
 
@@ -132,6 +133,7 @@ export async function run({ manual = false } = {}) {
   try {
     const { candidates } = await evaluate();
     const deleted = [];
+    const deletedPaths = [];
     const skipped = [];
     for (const c of candidates) {
       const file = await jellyfin.localPath(c.path);
@@ -143,6 +145,7 @@ export async function run({ manual = false } = {}) {
         await removeFile(file);
         delete ledger[c.id];
         deleted.push(c.name);
+        if (c.path) deletedPaths.push(c.path);
         log('cleanup', `gelöscht: ${c.name}`);
       } catch (err) {
         skipped.push(c.name);
@@ -152,7 +155,8 @@ export async function run({ manual = false } = {}) {
     lastRun = { at: Date.now(), deleted: deleted.length, skipped: skipped.length };
     save();
     if (deleted.length) {
-      await jellyfin.refreshLibrary().catch(() => {});
+      // Gelöschte Dateien gezielt melden (Jellyfin-Pfade), über den Planer – kein Vollscan
+      scan.request(`Aufräumen: ${deleted.length} gelöscht`, { deleted: deletedPaths, activity: false });
       notify.quiet(
         `Aufgeräumt: ${deleted.length} Song${deleted.length === 1 ? '' : 's'} gelöscht`,
         deleted.slice(0, 10).join('\n') + (deleted.length > 10 ? `\n… und ${deleted.length - 10} weitere` : ''),

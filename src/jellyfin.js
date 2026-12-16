@@ -227,17 +227,67 @@ export function imageUrl(id, size) {
   return `${BASE}/Items/${encodeURIComponent(id)}/Images/Primary?fillWidth=${size}&fillHeight=${size}&quality=90`;
 }
 
-export async function refreshLibrary() {
+// --- Aktualisieren (gesteuert von scan.js) -------------------------------------------
+
+/** Nur die Musikbibliothek aktualisieren. Ohne bekannte Musikbibliothek: Fehler – nie /Library/Refresh. */
+export async function refreshMusicLibrary() {
   const libraryId = await musicLibrary();
-  if (libraryId) {
-    await jf(
-      `/Items/${libraryId}/Refresh?Recursive=true&MetadataRefreshMode=Default&ImageRefreshMode=Default&ReplaceAllMetadata=false&ReplaceAllImages=false`,
-      { method: 'POST' },
-    );
-  } else {
-    await jf('/Library/Refresh', { method: 'POST' });
+  if (!libraryId) throw new HttpError(503, 'Musikbibliothek in Jellyfin nicht gefunden');
+  await jf(
+    `/Items/${libraryId}/Refresh?Recursive=true&MetadataRefreshMode=Default&ImageRefreshMode=Default&ReplaceAllMetadata=false&ReplaceAllImages=false`,
+    { method: 'POST' },
+  );
+}
+
+/** Geänderte Ordner/Dateien melden – Jellyfin schaut sich nur diese an. Pfade wie im Jellyfin-Container. */
+export async function reportMediaUpdated(updates) {
+  await jf('/Library/Media/Updated', { method: 'POST', body: { Updates: updates }, timeout: 30000 });
+}
+
+/** Läuft gerade der Bibliotheksscan von Jellyfin (geplante Aufgabe "Medienbibliothek scannen")? */
+export async function libraryScanRunning() {
+  const tasks = (await jf('/ScheduledTasks', { timeout: 10000 })) ?? [];
+  return tasks.some((t) => (t.Key === 'RefreshLibrary' || /scan media library|medienbibliothek/i.test(t.Name ?? '')) && t.State && t.State !== 'Idle');
+}
+
+/** Kompletter Scan aller Bibliotheken – NUR für den manuellen Knopf, nie automatisch. */
+export async function fullLibraryScan() {
+  await jf('/Library/Refresh', { method: 'POST' });
+}
+
+/**
+ * Wie sieht Jellyfin unseren Musikordner? Tonspur sieht ihn z. B. unter /music, Jellyfin unter
+ * /media/music. Geprüft wird an einem echten Song: liegt er unter dem Bibliothekspfad, und gibt
+ * es dieselbe Datei bei uns? Nur dann wird mit Einzelmeldungen gearbeitet.
+ */
+let mapping = null;
+export async function mediaPathMapping() {
+  if (mapping && Date.now() - mapping.at < 60 * 60 * 1000) return mapping.value;
+  let value = null;
+  try {
+    const libId = await musicLibrary();
+    if (libId) {
+      const folders = (await jf('/Library/VirtualFolders')) ?? [];
+      const root = (folders.find((f) => f.ItemId === libId)?.Locations ?? [])[0]?.replace(/[\\/]+$/, '');
+      const uid = await userId();
+      const res = await jf(`/Items?userId=${uid}&ParentId=${encodeURIComponent(libId)}&Recursive=true&IncludeItemTypes=Audio&Limit=5&Fields=Path`);
+      const sample = (res?.Items ?? []).find((i) => root && i.Path?.startsWith(`${root}/`));
+      if (sample) {
+        const rel = sample.Path.slice(root.length + 1);
+        const local = path.resolve(config.musicDir);
+        if (await exists(path.join(local, ...rel.split('/')))) {
+          value = { root, local, toJellyfin: (p) => `${root}/${path.relative(local, p).split(path.sep).join('/')}` };
+          log('scan', `Pfade geprüft: ${local} (Tonspur) = ${root} (Jellyfin)`);
+        } else {
+          log('scan', `Pfade passen nicht: ${sample.Path} gibt es unter ${local} nicht – nutze Aktualisierung der Musikbibliothek`);
+        }
+      }
+    }
+  } catch (err) {
+    log('scan', `Pfadprüfung fehlgeschlagen: ${err.message}`);
   }
-  log('jellyfin', 'Bibliothek-Scan gestartet');
+  mapping = { at: Date.now(), value };
+  return value;
 }
 
 /** Einzelnen Song neu einlesen, z. B. damit Jellyfin eine neue .lrc-Datei daneben findet. */
@@ -621,4 +671,12 @@ export async function localPath(jfPath) {
 export async function ping() {
   const info = await jf('/System/Info', { timeout: 4000 });
   return { ok: true, version: info?.Version ?? null, name: info?.ServerName ?? null };
+}
+
+// Nur für Tests: Zwischenspeicher leeren
+export function _resetCaches() {
+  mapping = null;
+  library = null;
+  userIdPromise = undefined;
+  indexCache = null;
 }

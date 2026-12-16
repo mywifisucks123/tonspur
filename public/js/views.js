@@ -1212,11 +1212,12 @@ export function libraryView(initialTab, message) {
     box.className = 'extras';
     box.innerHTML = skeleton(2);
     body.append(box);
-    const [st, clean, up, ly] = await Promise.all([
+    const [st, clean, up, ly, sc] = await Promise.all([
       api.settings(),
       api.cleanup().catch((err) => ({ error: err.message })),
       api.upgrade().catch((err) => ({ error: err.message })),
       api.lyrics().catch((err) => ({ error: err.message })),
+      api.scanStatus().catch(() => null),
     ]);
     if (tab !== 'status') return;
     const dateFmt = (t) => new Date(t).toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit' });
@@ -1252,7 +1253,22 @@ export function libraryView(initialTab, message) {
         ${st.ntfy.url ? '<button class="btn small" data-ntfy-test>Test senden</button>' : `<button class="btn small" data-ntfy-suggest="${esc(suggestion)}">Vorschlag übernehmen</button>`}
       </div>`;
     box.innerHTML = html`<div class="panel">${cleanPanel}</div><div class="panel">${upPanel}</div><div class="panel">${ntfyPanel}</div>
-      <div class="panel">${lyricsPanel(ly)}</div>`;
+      <div class="panel">${lyricsPanel(ly)}</div>
+      ${sc ? `<div class="panel">${scanPanel(sc)}</div>` : ''}`;
+  }
+
+  // Jellyfin-Aktualisierung: wann zuletzt, warum, was ist geplant
+  function scanPanel(sc) {
+    const t = (ms) => new Date(ms).toLocaleString('de-DE', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+    const next = sc.pending
+      ? sc.waitingForScan
+        ? 'Geplant – wartet, bis der laufende Jellyfin-Scan fertig ist.'
+        : `Geplant${sc.nextAt ? ` frühestens ${t(sc.nextAt)}` : ''} – erst wenn keine Downloads mehr laufen und 5 Minuten Ruhe ist (mind. 30 Minuten Abstand).`
+      : 'Nichts geplant.';
+    return html`<div class="panel-title">Jellyfin-Aktualisierung</div>
+      <div class="panel-sub">Nach Downloads meldet Tonspur nur die geänderten Ordner an Jellyfin – gebündelt, schonend. ${esc(next)}</div>
+      ${sc.history?.length ? `<details><summary>Letzte Aktualisierungen</summary>${sc.history.map((h) => `<div>${esc(t(h.at))} · ${esc(h.method)}<br><span class="muted">${esc((h.reasons ?? []).join('; '))}${h.more ? ` +${h.more}` : ''}</span></div>`).join('')}</details>` : ''}
+      <div class="row-buttons"><button class="btn small" data-full-scan>Komplett scannen (alle Bibliotheken)</button></div>`;
   }
 
   function lyricsPanel(ly) {
@@ -1491,6 +1507,10 @@ export function libraryView(initialTab, message) {
     } else if ((el = t.closest('[data-col-pause]'))) {
       const paused = Boolean(el.dataset.colPause);
       act(el, () => api.setCollection({ paused }), paused ? 'Pausiert' : 'Geht weiter');
+    } else if ((el = t.closest('[data-full-scan]'))) {
+      if (confirm('Alle Jellyfin-Bibliotheken komplett scannen? Das kann bei vielen Songs eine Weile dauern und den Server auslasten.')) {
+        act(el, () => api.fullScan(), (r) => (r.started ? 'Komplett-Scan gestartet' : r.reason));
+      }
     } else if ((el = t.closest('[data-lyrics-run]'))) {
       act(el, () => api.runLyrics(false), 'Suche gestartet – läuft im Hintergrund');
     } else if ((el = t.closest('[data-lyrics-retry]'))) {

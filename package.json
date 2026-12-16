@@ -8,7 +8,8 @@
   "scripts": {
     "start": "node src/server.js",
     "dev": "node --watch src/server.js",
-    "icons": "bash scripts/make-icons.sh"
+    "icons": "bash scripts/make-icons.sh",
+    "test": "node --test test/*.test.js"
   },
   "engines": {
     "node": ">=20.12"

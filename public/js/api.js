@@ -109,6 +109,8 @@ export const api = {
   radioOffAll: (deletePlaylists) => request('/artists/radio-off', { method: 'POST', body: { deletePlaylists } }),
   artistSuggestions: () => request('/artists/suggestions'),
   addArtistsById: (items, top, radio) => request('/artists/by-id', { method: 'POST', body: { items, top, radio } }),
+  scanStatus: () => request('/library/scan-status'),
+  fullScan: () => request('/library/full-scan', { method: 'POST' }),
   runSync: (id) => request(`/sync/${encodeURIComponent(id)}/run`, { method: 'POST' }),
   health: () => request('/health'),
 };

@@ -13,16 +13,14 @@ const FILE = path.join(config.dataDir, 'downloads.json');
 const POLL_MS = 3000;
 const STUCK_MS = 30 * 60 * 1000;
 const KEEP = 300;
-// Wie lange Jellyfin nach dem Scan-Start Zeit bekommt (*_MS-Variable nur zum Testen)
-const SCANNED_MS = Number(process.env.JELLYFIN_SCANNED_MS) || 60000;
 
-/** Meldet 'scanned', sobald Jellyfin nach neuen Downloads gescannt hat, und 'finished' pro Job. */
+
+/** 'finished' pro Job; 'scanned' meldet scan.js, nachdem Jellyfin aktualisiert hat. */
 export const events = new EventEmitter();
 
 /** @type {Map<string, any>} key `${type}:${id}` */
 const jobs = new Map();
 let pollTimer = null;
-let scanTimer = null;
 let saveTimer = null;
 
 export async function init() {
@@ -285,26 +283,8 @@ async function vanished(job) {
 function finish(job, status, error = null) {
   update(job, { status, progress: status === 'done' ? 100 : job.progress, error });
   log('downloads', `${job.artist} – ${job.title}: ${status}${error ? ` (${error})` : ''}`);
-  if (status === 'done') scheduleScan();
+  // Die Jellyfin-Aktualisierung plant scan.js (lauscht auf 'finished') – gebündelt und schonend
   events.emit('finished', job);
-}
-
-/** Mehrere Downloads kurz hintereinander → nur ein Scan. */
-function scheduleScan() {
-  clearTimeout(scanTimer);
-  scanTimer = setTimeout(async () => {
-    try {
-      await jellyfin.refreshLibrary();
-      // Jellyfin braucht etwas für den Scan; danach Abgleich-Cache verwerfen
-      setTimeout(jellyfin.forgetMatches, 20000);
-      setTimeout(() => {
-        jellyfin.forgetMatches();
-        events.emit('scanned');
-      }, SCANNED_MS);
-    } catch (err) {
-      log('jellyfin', `Scan fehlgeschlagen: ${err.message}`);
-    }
-  }, config.jellyfin.scanDelayMs);
 }
 
 export function clearFinished() {

@@ -16,6 +16,7 @@ import * as notify from './notify.js';
 import * as settings from './settings.js';
 import { proxy, proxyChunked } from './proxy.js';
 import * as resolver from './resolver.js';
+import * as scan from './scan.js';
 import * as soundcloud from './soundcloud.js';
 import * as spotify from './spotify.js';
 import * as sync from './sync.js';
@@ -234,6 +235,10 @@ api.post('/artists/:id', async (req, res) => res.json(await artists.update(req.p
 api.delete('/artists/:id', async (req, res) => res.json(await artists.remove(req.params.id)));
 
 // Download-Übersicht
+// Jellyfin-Aktualisierung: Stand und manueller Komplett-Scan
+api.get('/library/scan-status', (_req, res) => res.json(scan.status()));
+api.post('/library/full-scan', async (_req, res) => res.json(await scan.fullScan()));
+
 api.get('/download-overview', async (_req, res) => {
   const a = artists.status().artists;
   res.json({
@@ -456,7 +461,7 @@ app.use((req, res, next) => {
 
 await settings.init();
 await jellyfin.initOwner();
-await Promise.all([favorites.init(), downloads.init(), resolver.init(), soundcloud.init(), imports.init(), spotify.init()]);
+await Promise.all([favorites.init(), downloads.init(), scan.init(), resolver.init(), soundcloud.init(), imports.init(), spotify.init()]);
 await Promise.all([sync.init(), cleanup.init(), upgrade.init(), lyrics.init(), collection.init(), history.init(), artists.init()]);
 
 app.listen(config.port, config.host, async () => {
