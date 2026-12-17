@@ -14,8 +14,10 @@ services:
     image: jellyfin/jellyfin:latest
     container_name: jellyfin
     restart: unless-stopped
-    # Höchstens 1,5 CPU-Kerne – Scans dürfen den Server nicht mehr stundenlang auslasten
-    cpus: 1.5
+    # Keine feste Kerngrenze, sondern niedrige Priorität: Jellyfin nutzt jede freie CPU
+    # (Scans laufen schnell durch, die App bleibt erreichbar), weicht aber sofort zurück,
+    # sobald andere Container Rechenzeit brauchen (Standard 1024, Jellyfin 256 = ein Viertel).
+    cpu_shares: 256
     ports:
       - "8096:8096"
     volumes:
