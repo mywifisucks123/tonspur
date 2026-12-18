@@ -63,7 +63,7 @@ export async function askJson({ system, user, maxTokens = 4000, temperature = 0.
       return await askOnce({
         system,
         user: attempt ? `${user}\n\nWICHTIG: Antworte ausschließlich mit dem JSON-Objekt, beginnend mit { – ohne Text davor oder danach.` : user,
-        maxTokens: Math.round(maxTokens * (1 + attempt * 0.5)),
+        maxTokens: Math.round(Math.max(maxTokens, MIN_TOKENS) * (1 + attempt * 0.5)),
         temperature: Math.max(0.2, temperature - attempt * 0.3),
       });
     } catch (err) {
@@ -74,9 +74,16 @@ export async function askJson({ system, user, maxTokens = 4000, temperature = 0.
   throw lastErr;
 }
 
+// Neuere Claude-Modelle denken vor der Antwort, und das Nachdenken zählt gegen max_tokens. Mit zu
+// knappem Limit bleibt die eigentliche Antwort leer (finish_reason "length"). Darum: großzügiges
+// Limit (bezahlt wird nur, was wirklich erzeugt wird) und wenig Nachdenken – für Musiklisten reicht das.
+const MIN_TOKENS = 16000;
+let sendEffort = process.env.OPENROUTER_EFFORT !== 'aus'; // fällt automatisch weg, falls ein Modell es ablehnt
+
 async function askOnce({ system, user, maxTokens, temperature }) {
   if (!isConfigured()) throw new HttpError(503, 'OPENROUTER_API_KEY fehlt in der .env');
   const m = await model();
+  const withEffort = sendEffort;
   const res = await fetch(`${config.openrouter.url}/chat/completions`, {
     method: 'POST',
     headers: {
@@ -89,16 +96,22 @@ async function askOnce({ system, user, maxTokens, temperature }) {
       max_tokens: maxTokens,
       temperature,
       usage: { include: true },
+      ...(withEffort ? { reasoning: { effort: process.env.OPENROUTER_EFFORT || 'low' } } : {}),
       messages: [
         { role: 'system', content: system },
         { role: 'user', content: user },
       ],
     }),
-    signal: AbortSignal.timeout(180 * 1000),
+    signal: AbortSignal.timeout(300 * 1000),
   });
   const body = await res.json().catch(() => null);
   if (!res.ok) {
     const msg = body?.error?.message ?? `HTTP ${res.status}`;
+    if (res.status === 400 && withEffort && /reason|effort|thinking/i.test(msg)) {
+      sendEffort = false; // Modell kennt die Einstellung nicht → ohne sie weiter
+      log('ki', `${m}: Denk-Einstellung abgelehnt (${msg.slice(0, 120)}) – frage ohne`);
+      return askOnce({ system, user, maxTokens, temperature });
+    }
     if (res.status === 401) throw new HttpError(502, 'OpenRouter: Schlüssel ungültig (OPENROUTER_API_KEY prüfen)');
     if (res.status === 402) throw new HttpError(502, 'OpenRouter: Guthaben aufgebraucht – unter openrouter.ai/credits aufladen');
     if (res.status === 404 || /model/i.test(msg)) throw new HttpError(502, `OpenRouter: Modell „${m}“ nicht verfügbar (${msg}) – OPENROUTER_MODEL in der .env setzen`);
@@ -109,7 +122,8 @@ async function askOnce({ system, user, maxTokens, temperature }) {
   usage.cost += Number(body?.usage?.cost ?? 0);
   const choice = body?.choices?.[0];
   const text = choice?.message?.content ?? '';
-  log('ki', `${m}: ${body?.usage?.total_tokens ?? '?'} Tokens${body?.usage?.cost ? `, $${Number(body.usage.cost).toFixed(4)}` : ''}`);
+  const thought = body?.usage?.completion_tokens_details?.reasoning_tokens;
+  log('ki', `${m}: ${body?.usage?.total_tokens ?? '?'} Tokens${thought ? ` (davon ${thought} Nachdenken)` : ''}${body?.usage?.cost ? `, $${Number(body.usage.cost).toFixed(4)}` : ''}`);
   try {
     return parseJson(text);
   } catch (err) {

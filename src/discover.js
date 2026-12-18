@@ -11,7 +11,7 @@ import { createHash } from 'node:crypto';
 import path from 'node:path';
 import * as artists from './artists.js';
 import * as collection from './collection.js';
-import { config } from './config.js';
+import { VERSION, config } from './config.js';
 import * as deezer from './deezer.js';
 import * as history from './history.js';
 import * as imports from './imports.js';
@@ -63,6 +63,8 @@ const save = () => writeJson(FILE, state).catch((err) => log('entdecken', err.me
 export async function init() {
   state = { ...state, ...(await readJson(FILE, {})) };
   state.auto = { ...autoDefaults(), ...state.auto };
+  // Neue Version: übersprungene Vorlagen bekommen eine neue Chance (Fehler kamen oft vom alten Code)
+  if (state.auto.failedV !== VERSION) state.auto = { ...state.auto, failed: {}, failedV: VERSION };
   setInterval(() => autoStep().catch(() => {}), AUTO_TICK_MS).unref();
   if (state.auto.enabled) setTimeout(() => autoStep().catch(() => {}), 90 * 1000).unref();
 }
