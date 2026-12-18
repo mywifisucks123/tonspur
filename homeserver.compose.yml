@@ -33,6 +33,8 @@ services:
     image: registry.gitlab.com/bockiii/deemix-docker:latest
     container_name: deemix
     restart: unless-stopped
+    # Downloads haben Vorrang: bei Engpass doppelt so viel CPU wie ein normaler Container, 8× so viel wie Jellyfin
+    cpu_shares: 2048
     ports:
       - "6595:6595"
     environment:

@@ -20,6 +20,12 @@ import { HttpError, log, norm, readJson, writeJson } from './util.js';
 const FILE = path.join(config.dataDir, 'collection.json');
 const MB_PER_SONG = 9; // MP3 320, ~3:45
 const PARALLEL = 20; // so viele Sammlungs-Downloads gleichzeitig bei Deemix
+const MAX_RETRIES = 2; // vorübergehende Fehler (Neustart, Zeitüberschreitung …) so oft neu versuchen
+const ATTEMPT_FACTOR = 1.5; // Schutz fürs Deezer-Konto: höchstens 1,5 × Tageslimit Versuche pro Tag
+/** Fehler, die nichts mit dem Song zu tun haben – ein späterer Versuch klappt meist. */
+export const isTransient = (error = '') =>
+  /Zeitüberschreitung|Neustart|verschwunden|nicht erreichbar|timeout|timed out|aborted|ECONN|EAI_AGAIN|fetch failed|socket|503|502|504/i.test(error) &&
+  !/nicht verfügbar|128|schon geladen/i.test(error);
 const PUMP_MS = Number(process.env.COLLECTION_PUMP_MS) || 60 * 1000; // *_MS nur zum Testen
 
 const D = 'Jahrzehnte';
@@ -180,11 +186,31 @@ export async function init() {
     if (job.status === 'done') {
       state.stats.done++;
       state.doneToday = (state.doneToday ?? 0) + 1;
-    } else if (job.status === 'failed') state.stats.failed++;
+      if (state.retries) delete state.retries[job.id];
+    } else if (job.status === 'failed') {
+      state.stats.failed++;
+      // Vorübergehender Fehler → hinten wieder anstellen (höchstens MAX_RETRIES Mal)
+      state.retries ??= {};
+      const n = state.retries[job.id] ?? 0;
+      if (job.type === 'track' && isTransient(job.error) && n < MAX_RETRIES && !state.queue.some((q) => String(q.id) === String(job.id))) {
+        state.retries[job.id] = n + 1;
+        state.queue.push({ id: job.id, cat: catByLabel(job.reason) });
+        state.stats.retried = (state.stats.retried ?? 0) + 1;
+        log('sammlung', `${job.artist} – ${job.title}: neuer Versuch ${n + 1}/${MAX_RETRIES} (${job.error})`);
+      }
+    }
     saveSoon();
   });
   // Alte Warteschlange (vor dem Reihum-Mischen) einmal neu ordnen
   if (state.queue.length) setTimeout(() => rebuildQueue().catch((err) => log('sammlung', err.message)), 30 * 1000);
+}
+
+/** "Sammlung 90er" → Kategorie-ID (für neu angestellte Wiederholungen) */
+function catByLabel(reason = '') {
+  const label = reason.replace(/^Sammlung\s*/, '');
+  const cat = CATEGORIES.find((c) => c.name === label);
+  if (cat) return cat.id;
+  return Object.entries(state.extra ?? {}).find(([, name]) => name === label)?.[0] ?? '';
 }
 
 // --- Zusammenstellen ----------------------------------------------------------
@@ -340,13 +366,21 @@ async function pump() {
       state.notice = 'Deemix lädt gerade nur MP3 128 (Premium abgelaufen?) – die Sammlung wartet, bis wieder 320 geht. Nach neuem Premium Tonspur neu starten.';
       return;
     }
-    if (state.today >= state.dailyLimit) {
-      state.notice = `Tageslimit erreicht (${state.dailyLimit}) – morgen geht es weiter.`;
+    // Das Tageslimit zählt fertige Downloads – Fehlschläge fressen es nicht mehr auf.
+    // Zusätzlich höchstens 1,5 × Limit Versuche pro Tag (Schutz fürs Deezer-Konto).
+    const open = downloads.list().filter((j) => j.reason?.startsWith('Sammlung') && ['queued', 'downloading'].includes(j.status)).length;
+    const done = state.doneToday ?? 0;
+    const attemptCap = Math.ceil(state.dailyLimit * ATTEMPT_FACTOR);
+    if (done >= state.dailyLimit) {
+      state.notice = `Tageslimit erreicht (${state.dailyLimit} fertig) – morgen geht es weiter.`;
+      return;
+    }
+    if (state.today >= attemptCap) {
+      state.notice = `Heute schon ${state.today} Versuche, aber nur ${done} fertig – zum Schutz deines Deezer-Kontos geht es morgen weiter.`;
       return;
     }
     state.notice = null;
-    const open = downloads.list().filter((j) => j.reason?.startsWith('Sammlung') && ['queued', 'downloading'].includes(j.status)).length;
-    let room = Math.min(PARALLEL - open, state.dailyLimit - state.today);
+    let room = Math.min(PARALLEL - open, state.dailyLimit - done - open, attemptCap - state.today);
     while (room > 0 && state.queue.length) {
       const item = state.queue.shift();
       const cat = byId.get(item.cat);
@@ -442,8 +476,8 @@ export async function overview() {
     groups.set(q.cat, g);
   });
   const remaining = state.queue.length + active.filter((j) => j.reason?.startsWith('Sammlung')).length;
-  // Restdauer: heute noch (Limit − schon heute), danach volle Tage
-  const leftToday = Math.max(0, state.dailyLimit - (state.day === today() ? state.today : 0));
+  // Restdauer: heute noch (Limit − heute schon fertig), danach volle Tage
+  const leftToday = Math.max(0, state.dailyLimit - (state.day === today() ? state.doneToday ?? 0 : 0));
   const afterToday = Math.max(0, state.queue.length - leftToday);
   const days = state.queue.length ? 1 + Math.ceil(afterToday / Math.max(1, state.dailyLimit)) : 0;
   const until = state.queue.length ? new Date(Date.now() + (days - 1) * DAY_MS).toISOString().slice(0, 10) : null;
@@ -466,6 +500,7 @@ export async function overview() {
     recent: jobs.filter((j) => j.status === 'done').slice(0, 25),
     today: state.day === today() ? state.today : 0,
     doneToday: state.day === today() ? state.doneToday ?? 0 : 0,
+    retried: state.stats?.retried ?? 0,
     dailyLimit: state.dailyLimit,
     paused: state.paused,
     notice: state.notice,

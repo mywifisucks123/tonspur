@@ -14,6 +14,8 @@ const defaults = () => ({
   sharing: { default: 'all' },
   // Bis wann Deezer Premium läuft (für die Restdauer-Anzeige), 'JJJJ-MM-TT' oder leer
   premiumUntil: '',
+  // Jellyfin-Aktualisierung nach Downloads nur nachts (02–06 Uhr) – tagsüber bleibt Jellyfin für die Apps frei
+  scanNight: true,
 });
 
 let data = defaults();
@@ -26,6 +28,7 @@ export async function init() {
     ntfy: { ...d.ntfy, ...saved.ntfy },
     sharing: { ...d.sharing, ...saved.sharing },
     premiumUntil: saved.premiumUntil ?? '',
+    scanNight: saved.scanNight ?? d.scanNight,
   };
 }
 
@@ -46,6 +49,7 @@ export async function update(patch = {}) {
     if (v && !/^\d{4}-\d{2}-\d{2}$/.test(v)) throw new HttpError(400, 'Datum im Format JJJJ-MM-TT');
     data.premiumUntil = v;
   }
+  if (patch.scanNight !== undefined) data.scanNight = Boolean(patch.scanNight);
   if (patch.sharing) {
     if (!['all', 'me'].includes(patch.sharing.default)) throw new HttpError(400, "sharing.default: 'all' oder 'me'");
     data.sharing.default = patch.sharing.default;

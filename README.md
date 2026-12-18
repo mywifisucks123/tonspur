@@ -144,7 +144,11 @@ Ordner in Manet: Jellyfin kennt keine Playlist-Ordner, aber Sammlungen – Manet
 
 Jahrzehnte (60er bis 2020er), Genres, International (Arabisch und Türkisch, Klassiker und Aktuelles), Stimmungen (Gute Laune, Traurig, Romantisch, Sinnlich, Party …) und Aktivitäten (Gym, Laufen, Roadtrip, Wandern, Fokus, Kochen …) auswählen, je Kategorie 100 bis 2.000 Songs. Tonspur sucht bei Deezer passende Playlists (Redaktions-Playlists bevorzugt) und nimmt die Songs, die dort am häufigsten vorkommen, danach nach Deezer-Beliebtheit. Songs in mehreren Kategorien werden nur einmal geladen. Jede Kategorie wird eine Jellyfin-Playlist „<Name> (Sammlung)“.
 
-Geladen wird nur über Deemix in MP3 320 (kein YouTube-Rückfall), höchstens 20 gleichzeitig und bis zum Tageslimit (Standard 1.000). Lädt Deemix nur noch 128 (Premium abgelaufen), wartet die Sammlung. Vor dem Start prüft Tonspur den freien Speicher (~9 MB pro Song).
+Geladen wird nur über Deemix in MP3 320 (kein YouTube-Rückfall), höchstens 20 gleichzeitig und bis zum Tageslimit (Standard 1.000). Das Limit zählt fertige Downloads – Fehlschläge fressen es nicht auf; zum Schutz des Deezer-Kontos sind höchstens 1,5 × Limit Versuche pro Tag erlaubt. Vorübergehende Fehler (Zeitüberschreitung, Neustart, Deemix kurz weg) werden bis zu 2 Mal automatisch wiederholt, „nicht verfügbar“ nicht. Lädt Deemix nur noch 128 (Premium abgelaufen), wartet die Sammlung. Vor dem Start prüft Tonspur den freien Speicher (~9 MB pro Song).
+
+Jellyfin nur nachts aktualisieren (Status → Jellyfin-Aktualisierung, Standard an): Neue Downloads meldet Tonspur nur zwischen 02 und 06 Uhr an Jellyfin – dann auch während weiter geladen wird. Tagsüber bleibt Jellyfin für Manet und Finamp frei, neue Songs erscheinen am nächsten Morgen. Im Homeserver-Compose hat Deemix doppelte CPU-Priorität, Jellyfin ein Viertel.
+
+Version: Bibliothek → Status zeigt oben „Tonspur Version N“ (= Nummer des Updates), das Log beim Start ebenso.
 
 ## Aufräumen, Qualität, Push (Bibliothek → Status)
 

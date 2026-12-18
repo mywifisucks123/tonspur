@@ -160,3 +160,44 @@ test('Punkt 3: mit Musikbibliothek nur diese – oder Einzelmeldung, nie /Librar
   assert.ok(reported.Updates.some((x) => x.Path === '/media/music/Daft Punk/Discovery'), JSON.stringify(reported));
   assert.ok(reported.Updates.some((x) => x.Path === '/media/music/Alt/Weg.mp3' && x.UpdateType === 'Deleted'));
 });
+
+test('Nachtmodus: tagsüber nichts, nachts auch während laufender Downloads', async () => {
+  const c = clock();
+  const state = { refreshes: [] };
+  // Uhr: Start um 10:00 Berlin, jede Minute der künstlichen Uhr = 1 Minute
+  const base = c.now();
+  const clockAt = (t) => {
+    const mins = (10 * 60 + Math.floor((t - base) / MIN)) % (24 * 60);
+    return { h: Math.floor(mins / 60), m: mins % 60 };
+  };
+  const s = createScheduler({
+    now: c.now,
+    setTimer: c.setTimer,
+    clearTimer: c.clearTimer,
+    activeDownloads: () => 20, // Dauer-Downloads
+    scanRunning: async () => false,
+    refresh: async (job) => state.refreshes.push({ at: clockAt(c.now()), ...job }),
+    nightOnly: () => true,
+    clock: clockAt,
+  });
+  s.request('Download A');
+  await c.advance(15 * 60 * MIN); // bis 01:00
+  assert.equal(state.refreshes.length, 0, 'tagsüber und abends keine Aktualisierung');
+  await c.advance(90 * MIN); // bis 02:30
+  assert.equal(state.refreshes.length, 1, 'im Nachtfenster trotz laufender Downloads');
+  assert.equal(state.refreshes[0].at.h, 2);
+  s.request('Download B');
+  await c.advance(60 * MIN); // 03:30 – 30 Minuten Abstand eingehalten
+  assert.equal(state.refreshes.length, 2);
+  s.request('Download C');
+  await c.advance(4 * 60 * MIN); // bis 07:30
+  const late = state.refreshes.filter((r) => r.at.h >= 6);
+  assert.equal(late.length, 0, 'nach 06 Uhr wieder Pause');
+});
+
+test('Nachtfenster: Wartezeit bis 02 Uhr', () => {
+  assert.equal(scan.msUntilNight({ h: 3, m: 10 }), 0);
+  assert.equal(scan.msUntilNight({ h: 1, m: 30 }), 30 * MIN);
+  assert.equal(scan.msUntilNight({ h: 6, m: 0 }), 20 * 60 * MIN);
+  assert.equal(scan.msUntilNight({ h: 23, m: 0 }), 3 * 60 * MIN);
+});

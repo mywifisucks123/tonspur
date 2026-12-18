@@ -40,3 +40,13 @@ test('Stimmungs-Ordner: jede Tonspur-Kategorie hat eine feste Zuordnung aus der 
   assert.equal(fixedTags('sp-xyz', 'Sommer 2019'), null); // entscheidet die KI
   assert.equal(fixedTags(null, 'KI: Party'), null);
 });
+
+test('Sammlung: nur vorübergehende Fehler werden wiederholt', async () => {
+  const { isTransient } = await import('../src/collection.js');
+  for (const e of ['Zeitüberschreitung', 'durch Neustart unterbrochen', 'aus Deemix verschwunden, nicht in der Bibliothek', 'fetch failed', 'The operation was aborted due to timeout', 'Deemix 502']) {
+    assert.ok(isTransient(e), e);
+  }
+  for (const e of ['Deemix meldet Fehler (Song nicht verfügbar?)', 'nur MP3 128 verfügbar', '', undefined]) {
+    assert.ok(!isTransient(e), String(e));
+  }
+});

@@ -737,3 +737,4 @@ svg { display: block; }
 .mg-folders { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; margin-top: 6px; }
 .mg-folders .panel-sub { margin: 0; }
 .linkish { background: none; border: 0; padding: 0; color: var(--accent, #e5484d); font: inherit; font-size: 13px; cursor: pointer; }
+.version-line { margin-top: 12px; font-size: 13px; font-weight: 600; color: var(--text-2, #aaa); }

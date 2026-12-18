@@ -1,8 +1,18 @@
+import { readFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+
+/** Tonspur-Version = Nummer des Updates (package.json „36.0.0“ → „36“). */
+export const VERSION = (() => {
+  try {
+    return JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8')).version.replace(/\.0\.0$/, '');
+  } catch {
+    return '?';
+  }
+})();
 
 // Vorhandene Umgebungsvariablen (z. B. aus Docker) haben Vorrang vor .env
 try {

@@ -1,6 +1,6 @@
 import express from 'express';
 import path from 'node:path';
-import { config } from './config.js';
+import { VERSION, config } from './config.js';
 import * as artists from './artists.js';
 import * as cleanup from './cleanup.js';
 import * as collection from './collection.js';
@@ -207,10 +207,12 @@ api.get('/spotify/playlists', async (_req, res) => {
 
 // --- Einstellungen, Aufräumen, Qualität, Push -----------------------------------
 
+api.get('/version', (_req, res) => res.json({ version: VERSION }));
 api.get('/settings', (_req, res) => res.json(settings.get()));
 api.post('/settings', async (req, res) => {
   const r = await settings.update(req.body ?? {});
   if (req.body?.cleanup) cleanupView.invalidate(); // andere Frist → neu auswerten
+  if (req.body?.scanNight !== undefined) scan.replan();
   res.json(r);
 });
 api.post('/notify/test', async (_req, res) => {
@@ -455,6 +457,7 @@ api.get('/health', async (_req, res) => {
     settle(soundcloud.ping()),
   ]);
   res.json({
+    version: VERSION,
     jellyfin: jf,
     deemix: dm,
     ytdlp: ytv
@@ -514,7 +517,7 @@ await Promise.all([favorites.init(), downloads.init(), scan.init(), resolver.ini
 await Promise.all([sync.init(), cleanup.init(), upgrade.init(), lyrics.init(), collection.init(), history.init(), artists.init(), discover.init(), folders.init()]);
 
 app.listen(config.port, config.host, async () => {
-  log('server', `läuft auf http://${config.host}:${config.port}`);
+  log('server', `Tonspur Version ${VERSION} läuft auf http://${config.host}:${config.port}`);
   const ytv = await yt.version();
   log('server', `Jellyfin ${config.jellyfin.url} ${jellyfin.isConfigured() ? '' : '(kein API-Key!)'}`);
   log('server', `Deemix ${config.deemix.url} ${config.deemix.arl ? '' : '(kein ARL in .env)'}`);

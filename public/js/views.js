@@ -743,7 +743,7 @@ export function libraryView(initialTab, message) {
     // Reicht das Premium? Was in den verbleibenden Tagen noch geht
     let premiumNote = '';
     if (daysLeft !== null && o.queue) {
-      const capacity = Math.max(0, o.dailyLimit - o.today) + Math.max(0, daysLeft - 1) * o.dailyLimit;
+      const capacity = Math.max(0, o.dailyLimit - o.doneToday) + Math.max(0, daysLeft - 1) * o.dailyLimit;
       premiumNote =
         daysLeft < 0
           ? '<p class="warn">Premium ist abgelaufen – geladen wird erst wieder in 320, wenn es erneuert ist.</p>'
@@ -766,7 +766,7 @@ export function libraryView(initialTab, message) {
         <div class="dl-stats">
           ${stat('warten noch', num(o.queue), o.queue ? `fertig ca. ${o.eta.days === 1 ? 'heute' : esc(fmtDate(o.eta.until))}` : 'nichts')}
           ${stat('laufen gerade', num(o.activeCount), 'bei Deemix')}
-          ${stat('heute geladen', num(o.doneToday), `${num(o.today)} von ${num(o.dailyLimit)} gestartet`)}
+          ${stat('heute geladen', `${num(o.doneToday)} / ${num(o.dailyLimit)}`, `${num(o.today)} Versuche${o.retried ? ` · ${num(o.retried)} wiederholt` : ''}`)}
           ${stat('in der Bibliothek', o.library != null ? num(o.library) : '–', `${num(o.stats.done)} über Sammlung/Künstler`)}
         </div>
         ${o.paused ? '<p class="warn">Pausiert – unter Sammlung fortsetzen.</p>' : ''}
@@ -776,7 +776,7 @@ export function libraryView(initialTab, message) {
         ${o.notice ? `<p class="warn">${esc(o.notice)}</p>` : ''}
         ${premiumNote}
         <div class="row-inline"><span class="dl-key">Premium bis</span><input type="date" data-premium-until value="${esc(o.premiumUntil ?? '')}"></div>
-        <div class="row-inline"><span class="dl-key">Pro Tag</span><select data-dl-limit>${[500, 1000, 1500, 2000].map((n) => `<option value="${n}" ${n === o.dailyLimit ? 'selected' : ''}>${num(n)} Songs</option>`).join('')}</select></div>
+        <div class="row-inline"><span class="dl-key">Pro Tag</span><select data-dl-limit>${[500, 1000, 1500, 2000, 3000].map((n) => `<option value="${n}" ${n === o.dailyLimit ? 'selected' : ''}>${num(n)} Songs</option>`).join('')}</select></div>
         <div class="panel-sub">Qualität gerade: ${esc(o.quality?.name ?? '?')}</div>
       </div>
       ${
@@ -809,7 +809,8 @@ export function libraryView(initialTab, message) {
   function renderStatus(h) {
     const row = (name, s, okText) => html`<div class="status-item"><span class="dot ${s.ok ? 'ok' : 'bad'}"></span><span>${name}</span>
       <span class="detail">${esc(s.ok ? okText : s.error ?? 'nicht erreichbar')}</span></div>`;
-    body.innerHTML = html`<div class="status-grid" style="margin-top:12px">
+    body.innerHTML = html`<div class="version-line">Tonspur Version ${esc(h.version ?? '?')}</div>
+    <div class="status-grid" style="margin-top:12px">
       ${row('Jellyfin', h.jellyfin, `${h.jellyfin.name ?? ''} ${h.jellyfin.version ?? ''}`.trim())}
       ${row('Deemix', h.deemix, [h.deemix.loggedIn ? 'eingeloggt' : 'erreichbar', h.deemix.quality?.name].filter(Boolean).join(' · '))}
       ${row('yt-dlp (Sofort-Stream)', h.ytdlp, h.ytdlp.version ?? '')}
@@ -1603,10 +1604,14 @@ export function libraryView(initialTab, message) {
     const next = sc.pending
       ? sc.waitingForScan
         ? 'Geplant – wartet, bis der laufende Jellyfin-Scan fertig ist.'
-        : `Geplant${sc.nextAt ? ` frühestens ${t(sc.nextAt)}` : ''} – erst wenn keine Downloads mehr laufen und 5 Minuten Ruhe ist (mind. 30 Minuten Abstand).`
+        : sc.night
+          ? `Geplant${sc.nextAt ? ` ${t(sc.nextAt)}` : ''} – im Nachtfenster 02–06 Uhr (mind. 30 Minuten Abstand).`
+          : `Geplant${sc.nextAt ? ` frühestens ${t(sc.nextAt)}` : ''} – erst wenn keine Downloads mehr laufen und 5 Minuten Ruhe ist (mind. 30 Minuten Abstand).`
       : 'Nichts geplant.';
     return html`<div class="panel-title">Jellyfin-Aktualisierung</div>
       <div class="panel-sub">Nach Downloads meldet Tonspur nur die geänderten Ordner an Jellyfin – gebündelt, schonend. ${esc(next)}</div>
+      <div class="panel-head" style="margin-top:10px"><div class="panel-sub" style="margin:0">Nur nachts (02–06 Uhr): tagsüber bleibt Jellyfin frei für Manet und Finamp, neue Songs erscheinen am nächsten Morgen.</div>
+        <label class="switch"><input type="checkbox" data-scan-night ${sc.night ? 'checked' : ''}><span></span></label></div>
       ${sc.history?.length ? `<details><summary>Letzte Aktualisierungen</summary>${sc.history.map((h) => `<div>${esc(t(h.at))} · ${esc(h.method)}<br><span class="muted">${esc((h.reasons ?? []).join('; '))}${h.more ? ` +${h.more}` : ''}</span></div>`).join('')}</details>` : ''}
       <div class="row-buttons"><button class="btn small" data-full-scan>Komplett scannen (alle Bibliotheken)</button></div>`;
   }
@@ -1628,6 +1633,15 @@ export function libraryView(initialTab, message) {
 
   body.addEventListener('change', async (e) => {
     const t = e.target;
+    if (t.matches('[data-scan-night]')) {
+      try {
+        await api.saveSettings({ scanNight: t.checked });
+        toast(t.checked ? 'Jellyfin wird nur noch nachts aktualisiert' : 'Jellyfin wird wieder nach Downloads aktualisiert');
+      } catch (err) {
+        toast(`Fehler: ${err.message}`);
+      }
+      return;
+    }
     if (t.matches('[data-folders-mode]')) {
       t.disabled = true;
       toast('Ordner werden umgebaut …');

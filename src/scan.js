@@ -9,18 +9,36 @@
 //   3. /Library/Refresh nie automatisch – nur per Klick (fullScan)
 //   4. läuft in Jellyfin schon ein Bibliotheksscan: nichts starten, genau einmal nachholen
 //   5. zwischen zwei automatischen Aktualisierungen mindestens 30 Minuten
+//   6. Nachtmodus (Einstellung, Standard an): nur zwischen 02 und 06 Uhr – dann auch während
+//      Downloads laufen (bei Dauer-Downloads käme sonst nie eine Ruhephase)
 //   7. jede Aktualisierung mit Uhrzeit und Grund ins Log
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { config } from './config.js';
 import * as downloads from './downloads.js';
 import * as jellyfin from './jellyfin.js';
+import * as settings from './settings.js';
 import { log, readJson, writeJson } from './util.js';
 
 // SCAN_*_MS nur zum Testen gegen einen Mock
 export const QUIET_MS = Number(process.env.SCAN_QUIET_MS) || 5 * 60 * 1000;
 export const GAP_MS = Number(process.env.SCAN_GAP_MS) || 30 * 60 * 1000;
 export const RECHECK_MS = Number(process.env.SCAN_RECHECK_MS) || 60 * 1000;
+
+export const NIGHT = { from: 2, to: 6 }; // Uhrzeit Europe/Berlin
+
+/** Stunde und Minute in Berlin (der Container läuft oft in UTC). */
+export function berlinClock(t = Date.now()) {
+  const parts = new Intl.DateTimeFormat('de-DE', { hour: 'numeric', minute: 'numeric', hourCycle: 'h23', timeZone: 'Europe/Berlin' }).formatToParts(new Date(t));
+  return { h: Number(parts.find((p) => p.type === 'hour').value), m: Number(parts.find((p) => p.type === 'minute').value) };
+}
+
+/** 0, wenn gerade Nachtfenster ist, sonst Millisekunden bis zu seinem Beginn. */
+export function msUntilNight({ h, m }) {
+  if (h >= NIGHT.from && h < NIGHT.to) return 0;
+  const hours = (NIGHT.from - h + 24) % 24;
+  return Math.max(60 * 1000, (hours * 60 - m) * 60 * 1000);
+}
 
 const stamp = (t) => new Date(t).toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'medium' });
 
@@ -61,10 +79,16 @@ export function createScheduler(deps) {
   async function tick() {
     if (!pending || running) return;
     const t = now();
-    // 1. Warteschlange noch nicht leer → später wieder schauen
-    if (activeDownloads() > 0) return arm(RECHECK_MS);
-    // 1. noch keine 5 Minuten Ruhe
-    if (t - lastActivity < QUIET_MS) return arm(lastActivity + QUIET_MS - t);
+    const night = deps.nightOnly?.() ?? false;
+    // 6. Nachtmodus: außerhalb des Fensters bis zu seinem Beginn warten
+    if (night) {
+      const wait = msUntilNight(deps.clock?.(t) ?? berlinClock(t));
+      if (wait > 0) return arm(wait);
+    }
+    // 1. Warteschlange noch nicht leer → später wieder schauen (nachts egal, sonst nie Ruhe)
+    if (!night && activeDownloads() > 0) return arm(RECHECK_MS);
+    // 1. noch keine 5 Minuten Ruhe (nachts egal)
+    if (!night && t - lastActivity < QUIET_MS) return arm(lastActivity + QUIET_MS - t);
     // 5. Mindestabstand zur letzten automatischen Aktualisierung
     if (t - lastAuto < GAP_MS) return arm(lastAuto + GAP_MS - t);
     // 4. Jellyfin scannt gerade selbst → nichts starten, genau einmal nachholen
@@ -96,7 +120,10 @@ export function createScheduler(deps) {
   return {
     request,
     tick,
+    /** Einstellung geändert → sofort neu planen */
+    replan: () => pending && arm(0),
     status: () => ({
+      night: deps.nightOnly?.() ?? false,
       pending: pending ? { reasons: [...pending.reasons], deleted: pending.deleted.size } : null,
       waitingForScan,
       nextAt,
@@ -191,6 +218,7 @@ export async function init() {
     refresh: (job) => doRefresh(job, summarize(job.reasons)),
     log: (t) => log('scan', t),
     lastAuto: saved.lastAuto ?? -Infinity,
+    nightOnly: () => settings.get().scanNight !== false,
   });
   downloads.events.on('finished', (job) => {
     if (job.status === 'done') scheduler.request(`Download: ${job.artist} – ${job.title}`);
@@ -206,6 +234,11 @@ function summarize(reasons) {
 /** Für andere Module: Änderung melden (z. B. Aufräumen mit gelöschten Jellyfin-Pfaden). */
 export function request(reason, opts) {
   scheduler?.request(reason, opts);
+}
+
+/** Nach Änderung des Nachtmodus neu planen. */
+export function replan() {
+  scheduler?.replan();
 }
 
 export function status() {
