@@ -76,7 +76,29 @@ async function plan() {
   return groups;
 }
 
-/** Sammlungen an den Wunsch-Zustand angleichen. */
+const RETRY_MS = 10 * 60 * 1000;
+const MAX_RETRIES = 3;
+let failures = 0;
+let retryTimer = null;
+
+const isTimeout = (err) => err?.name === 'TimeoutError' || /timeout|timed out/i.test(err?.message ?? '');
+
+/**
+ * Nicht erfasste Sammlung gleichen Namens übernehmen: entsteht, wenn Jellyfin eine Sammlung
+ * angelegt hat, die Antwort aber zu spät kam. Nur wenn sie ausschließlich Playlists enthält –
+ * eine eigene Sammlung „Genres“ mit Alben bleibt unberührt.
+ */
+async function adoptable(name, cols, playlistIds) {
+  const tracked = new Set(Object.values(state.groups).map((g) => g.id));
+  for (const c of cols) {
+    if (c.name !== name || tracked.has(c.id)) continue;
+    const items = await jellyfin.collectionItems(c.id);
+    if (items.every((id) => playlistIds.has(id))) return { id: c.id, items };
+  }
+  return null;
+}
+
+/** Sammlungen an den Wunsch-Zustand angleichen. Fortschritt wird nach jedem Schritt gespeichert. */
 export function apply() {
   if (running) return running;
   running = (async () => {
@@ -86,31 +108,51 @@ export function apply() {
       await save();
       return status();
     }
+    const summary = [];
+    let total = 0;
     try {
       const wanted = await plan();
-      const existing = new Set((await jellyfin.collections()).map((c) => c.id));
-      const summary = [];
+      total = wanted.size;
+      const playlistIds = new Set([...wanted.values()].flatMap((g) => g.ids));
+      const cols = await jellyfin.collections();
+      const existing = new Set(cols.map((c) => c.id));
       for (const [name, { ids, cover }] of wanted) {
         let g = state.groups[name];
         if (!g?.id || !existing.has(g.id)) {
-          const id = await jellyfin.createCollection(name, ids);
-          g = state.groups[name] = { id, items: [...ids], cover: false };
-          log('ordner', `Sammlung „${name}“ angelegt (${ids.length} Playlists)`);
-        } else {
-          const current = new Set(await jellyfin.collectionItems(g.id));
-          const add = ids.filter((id) => !current.has(id));
-          const want = new Set(ids);
-          // Nur entfernen, was Tonspur selbst hineingelegt hat (deine eigenen Ergänzungen bleiben)
-          const remove = g.items.filter((id) => !want.has(id) && current.has(id));
-          if (add.length) await jellyfin.addToCollection(g.id, add);
-          if (remove.length) await jellyfin.removeFromCollection(g.id, remove);
-          if (add.length || remove.length) log('ordner', `„${name}“: +${add.length} −${remove.length}`);
-          g.items = [...ids];
+          const found = await adoptable(name, cols, playlistIds);
+          if (found) {
+            // Was schon drin ist, gilt als von Tonspur hineingelegt (es sind nur Playlists)
+            g = state.groups[name] = { id: found.id, items: found.items, cover: false };
+            existing.add(found.id);
+            log('ordner', `Sammlung „${name}“ übernommen (${found.items.length} Playlists schon drin)`);
+          } else {
+            const id = await jellyfin.createCollection(name);
+            g = state.groups[name] = { id, items: [], cover: false };
+            existing.add(id);
+            log('ordner', `Sammlung „${name}“ angelegt`);
+          }
+          await save();
         }
+        const current = new Set(await jellyfin.collectionItems(g.id));
+        const add = ids.filter((id) => !current.has(id));
+        const want = new Set(ids);
+        // Nur entfernen, was Tonspur selbst hineingelegt hat (deine eigenen Ergänzungen bleiben)
+        const remove = g.items.filter((id) => !want.has(id) && current.has(id));
+        await jellyfin.addToCollection(g.id, add, async (chunk) => {
+          g.items = [...new Set([...g.items, ...chunk])];
+          await save();
+        });
+        await jellyfin.removeFromCollection(g.id, remove, async (chunk) => {
+          g.items = g.items.filter((id) => !chunk.includes(id));
+          await save();
+        });
+        if (add.length || remove.length) log('ordner', `„${name}“: +${add.length} −${remove.length}`);
+        g.items = [...ids];
         if (!g.cover && cover) {
           await jellyfin.setItemImage(g.id, cover).then(() => (g.cover = true), () => {});
         }
         summary.push({ name, count: ids.length });
+        await save();
       }
       // Gruppen ohne Playlists: eigene Sammlung löschen, wenn nichts Fremdes drin ist
       for (const [name, g] of Object.entries(state.groups)) {
@@ -123,10 +165,26 @@ export function apply() {
         }
         delete state.groups[name];
       }
+      failures = 0;
       Object.assign(state, { lastRun: Date.now(), lastError: null, summary: summary.sort((a, b) => a.name.localeCompare(b.name, 'de')) });
     } catch (err) {
-      state.lastError = err.needsConnect ? 'Jellyfin-Zugang ungültig – unter Status neu verbinden' : err.message;
-      log('ordner', `Fehler: ${err.message}`);
+      failures += 1;
+      const retry = failures < MAX_RETRIES;
+      const done = total ? ` (${summary.length} von ${total} Gruppen fertig)` : '';
+      if (err.needsConnect) state.lastError = 'Jellyfin-Zugang ungültig – unter Status neu verbinden';
+      else if (isTimeout(err)) {
+        state.lastError = `Jellyfin antwortet gerade zu langsam (läuft ein Scan?)${done}. ${retry ? 'Tonspur macht in 10 Minuten automatisch weiter.' : 'Später „Jetzt einsortieren“ tippen.'}`;
+      } else state.lastError = `${err.message}${done}`;
+      // Bisher Geschafftes als Chips zeigen
+      if (summary.length) state.summary = summary.sort((a, b) => a.name.localeCompare(b.name, 'de'));
+      log('ordner', `Fehler: ${err.message}${done}`);
+      if (retry && !err.needsConnect && !retryTimer) {
+        retryTimer = setTimeout(() => {
+          retryTimer = null;
+          apply().catch(() => {});
+        }, RETRY_MS);
+        retryTimer.unref?.();
+      }
     }
     await save();
     return status();
@@ -134,6 +192,12 @@ export function apply() {
     running = null;
   });
   return running;
+}
+
+/** Per Klick: Wiederholungszähler zurücksetzen und sofort einsortieren. */
+export function runNow() {
+  failures = 0;
+  return apply();
 }
 
 /** Ein- oder ausschalten. Aus = Tonspurs Sammlungen löschen (die Playlists bleiben). */

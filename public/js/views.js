@@ -1041,10 +1041,27 @@ export function libraryView(initialTab, message) {
       <div class="panel-head"><div><div class="panel-title">Ordner in Manet</div>
         <div class="panel-sub">Tonspur legt in Jellyfin pro Gruppe eine Sammlung an (Stimmungen, Genres, Jahrzehnte, Künstler, Für dich …) und sortiert die Playlists hinein – in Manet unter Bibliothek → Sammlungen. Neue Playlists kommen automatisch dazu. Die Playlists selbst bleiben unverändert. Sammlungen sehen alle Jellyfin-Nutzer, darin aber nur die Playlists, die für sie freigegeben sind.</div></div>
         <label class="switch"><input type="checkbox" data-folders-toggle ${fo.enabled ? 'checked' : ''}><span></span></label></div>
-      ${fo.lastError ? `<p class="warn">${esc(fo.lastError)}</p>` : ''}
+      ${fo.running ? '<p class="muted">Sortiere ein … läuft im Hintergrund, du kannst die Seite verlassen.</p>' : fo.lastError ? `<p class="warn">${esc(fo.lastError)}</p>` : ''}
       ${fo.enabled && fo.groups.length ? `<div class="chip-group">${fo.groups.map((g) => `<span class="chip">${esc(g.name)} · ${g.count}</span>`).join('')}</div>` : ''}
-      ${fo.enabled ? `<div class="row-buttons"><button class="btn small" data-folders-run>Jetzt einsortieren</button>${fo.lastRun ? `<span class="muted">zuletzt ${esc(t(fo.lastRun))}</span>` : ''}</div>` : ''}
+      ${fo.enabled ? `<div class="row-buttons"><button class="btn small" data-folders-run ${fo.running ? 'disabled' : ''}>${fo.running ? 'Sortiere ein …' : 'Jetzt einsortieren'}</button>${fo.lastRun ? `<span class="muted">zuletzt ${esc(t(fo.lastRun))}</span>` : ''}</div>` : ''}
     </div>`;
+  }
+
+  // Läuft das Einsortieren im Hintergrund weiter: nur das Panel alle 5 s auffrischen
+  let foldersPoll = null;
+  function watchFolders(fo) {
+    clearTimeout(foldersPoll);
+    if (!fo?.running) return;
+    foldersPoll = setTimeout(async () => {
+      const el = document.querySelector('[data-folders]');
+      if (!el) return;
+      const next = await api.folders().catch(() => null);
+      if (!next) return watchFolders(fo);
+      el.outerHTML = foldersPanel(next);
+      if (body.manageState) body.manageState.folders = next;
+      if (!next.running) toast(next.lastError ? `Ordner: ${next.lastError}` : `${next.groups.length} Sammlungen aktuell`);
+      watchFolders(next);
+    }, 5000);
   }
 
   // --- Entdecken: Geschmacks-Finder (KI) und Diskografie-Lücken ----------------------
@@ -1280,6 +1297,7 @@ export function libraryView(initialTab, message) {
     const dupeIds = new Set(dupes.map((d) => d.id));
     body.manageState = { users, playlists: pl.playlists.filter((p) => !dupeIds.has(p.jellyfinId)), st, dupes, session: pl.session, folders: fo };
     drawManage();
+    watchFolders(fo);
   }
 
   function drawManage() {
@@ -1601,7 +1619,7 @@ export function libraryView(initialTab, message) {
       toast(on ? 'Sammlungen werden angelegt …' : 'Sammlungen werden entfernt …');
       try {
         const r = await api.setFolders(on);
-        toast(r.lastError ? `Fehler: ${r.lastError}` : on ? `${r.groups.length} Sammlungen in Jellyfin – in Manet unter Bibliothek → Sammlungen` : 'Sammlungen entfernt');
+        toast(r.running ? 'Sortiere ein … läuft im Hintergrund weiter' : r.lastError ? `Fehler: ${r.lastError}` : on ? `${r.groups.length} Sammlungen in Jellyfin – in Manet unter Bibliothek → Sammlungen` : 'Sammlungen entfernt');
       } catch (err) {
         toast(`Fehler: ${err.message}`);
       }
@@ -1686,7 +1704,7 @@ export function libraryView(initialTab, message) {
       b.disabled = true;
       b.textContent = 'Sortiere ein …';
       api.runFolders().then((r) => {
-        toast(r.lastError ? `Fehler: ${r.lastError}` : `${r.groups.length} Sammlungen aktuell`);
+        toast(r.running ? 'Sortiere ein … läuft im Hintergrund weiter' : r.lastError ? `Fehler: ${r.lastError}` : `${r.groups.length} Sammlungen aktuell`);
         renderManage();
       }, (err) => {
         toast(`Fehler: ${err.message}`);

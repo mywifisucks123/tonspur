@@ -467,34 +467,44 @@ async function asMe(path, opts = {}) {
 // (Stimmungen, Genres, Künstler …) und legt die Playlists hinein. Geschrieben wird mit deiner
 // Sitzung (Quick Connect) – Sammlungen brauchen wie Playlists einen Benutzer.
 
+// Jellyfin braucht für Sammlungen unter Last (Scan) gern länger – großzügige Timeouts, kleine Häppchen.
+const COL_TIMEOUT = 60000;
+const COL_CHUNK = 25;
+
 /** Alle Sammlungen: [{id, name}] */
 export async function collections() {
-  const res = await asMe(`/Items?userId=${await userId()}&IncludeItemTypes=BoxSet&Recursive=true&EnableImages=false`, { timeout: 15000 });
+  const res = await asMe(`/Items?userId=${await userId()}&IncludeItemTypes=BoxSet&Recursive=true&EnableImages=false`, { timeout: COL_TIMEOUT });
   return (res?.Items ?? []).map((i) => ({ id: i.Id, name: i.Name }));
 }
 /** IDs der Einträge einer Sammlung */
 export async function collectionItems(id) {
-  const res = await asMe(`/Items?userId=${await userId()}&ParentId=${encodeURIComponent(id)}&EnableImages=false`, { timeout: 15000 });
+  const res = await asMe(`/Items?userId=${await userId()}&ParentId=${encodeURIComponent(id)}&EnableImages=false`, { timeout: COL_TIMEOUT });
   return (res?.Items ?? []).map((i) => i.Id);
 }
-export async function createCollection(name, ids) {
-  const res = await asMe(`/Collections?Name=${encodeURIComponent(name)}&Ids=${ids.map(encodeURIComponent).join(',')}&IsLocked=true`, { method: 'POST', timeout: 20000 });
+/** Leere Sammlung anlegen (Einträge danach häppchenweise mit addToCollection). */
+export async function createCollection(name) {
+  const res = await asMe(`/Collections?Name=${encodeURIComponent(name)}&IsLocked=true`, { method: 'POST', timeout: COL_TIMEOUT });
   if (!res?.Id) throw new HttpError(502, 'Jellyfin hat keine Sammlungs-ID geliefert');
   return res.Id;
 }
-export async function addToCollection(id, ids) {
-  for (let i = 0; i < ids.length; i += 50) {
-    await asMe(`/Collections/${encodeURIComponent(id)}/Items?Ids=${ids.slice(i, i + 50).map(encodeURIComponent).join(',')}`, { method: 'POST', timeout: 20000 });
+/** onChunk(ids) nach jedem geschafften Häppchen – so geht Fortschritt bei einem Abbruch nicht verloren. */
+export async function addToCollection(id, ids, onChunk = async () => {}) {
+  for (let i = 0; i < ids.length; i += COL_CHUNK) {
+    const chunk = ids.slice(i, i + COL_CHUNK);
+    await asMe(`/Collections/${encodeURIComponent(id)}/Items?Ids=${chunk.map(encodeURIComponent).join(',')}`, { method: 'POST', timeout: COL_TIMEOUT });
+    await onChunk(chunk);
   }
 }
-export async function removeFromCollection(id, ids) {
-  for (let i = 0; i < ids.length; i += 50) {
-    await asMe(`/Collections/${encodeURIComponent(id)}/Items?Ids=${ids.slice(i, i + 50).map(encodeURIComponent).join(',')}`, { method: 'DELETE', timeout: 20000 });
+export async function removeFromCollection(id, ids, onChunk = async () => {}) {
+  for (let i = 0; i < ids.length; i += COL_CHUNK) {
+    const chunk = ids.slice(i, i + COL_CHUNK);
+    await asMe(`/Collections/${encodeURIComponent(id)}/Items?Ids=${chunk.map(encodeURIComponent).join(',')}`, { method: 'DELETE', timeout: COL_TIMEOUT });
+    await onChunk(chunk);
   }
 }
 /** Nur die Sammlung selbst – die Playlists darin bleiben. */
 export async function deleteCollection(id) {
-  await asMe(`/Items/${encodeURIComponent(id)}`, { method: 'DELETE', timeout: 20000 });
+  await asMe(`/Items/${encodeURIComponent(id)}`, { method: 'DELETE', timeout: COL_TIMEOUT });
 }
 
 // --- Hilfskonto für ausgeblendete Playlists -------------------------------------

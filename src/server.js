@@ -255,8 +255,10 @@ api.delete('/artists/:id', async (req, res) => res.json(await artists.remove(req
 
 // Ordner für Playlists: Jellyfin-Sammlungen je Gruppe (Manet → Bibliothek → Sammlungen)
 api.get('/folders', (_req, res) => res.json(folders.status()));
-api.post('/folders', async (req, res) => res.json(await folders.setEnabled(Boolean(req.body?.enabled))));
-api.post('/folders/run', async (_req, res) => res.json(await folders.apply()));
+// Einsortieren kann bei langsamem Jellyfin Minuten dauern: höchstens 8 s warten, dann läuft es im Hintergrund weiter
+const foldersQuick = (p) => Promise.race([p, new Promise((r) => setTimeout(r, 8000))]).then(() => folders.status());
+api.post('/folders', async (req, res) => res.json(await foldersQuick(folders.setEnabled(Boolean(req.body?.enabled)))));
+api.post('/folders/run', async (_req, res) => res.json(await foldersQuick(folders.runNow())));
 
 // Geschmacks-Finder (KI über OpenRouter) und Diskografie-Lücken
 api.get('/discover', (_req, res) => res.json(discover.status()));
