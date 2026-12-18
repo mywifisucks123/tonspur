@@ -732,3 +732,8 @@ svg { display: block; }
   *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
 }
 .sync-box .warn { color: #ff9f0a; font-size: 13px; margin: 8px 0 0; }
+
+/* Ordner einer Playlist in Verwalten */
+.mg-folders { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; margin-top: 6px; }
+.mg-folders .panel-sub { margin: 0; }
+.linkish { background: none; border: 0; padding: 0; color: var(--accent, #e5484d); font: inherit; font-size: 13px; cursor: pointer; }

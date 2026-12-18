@@ -259,6 +259,9 @@ api.get('/folders', (_req, res) => res.json(folders.status()));
 const foldersQuick = (p) => Promise.race([p, new Promise((r) => setTimeout(r, 8000))]).then(() => folders.status());
 api.post('/folders', async (req, res) => res.json(await foldersQuick(folders.setEnabled(Boolean(req.body?.enabled)))));
 api.post('/folders/run', async (_req, res) => res.json(await foldersQuick(folders.runNow())));
+api.post('/folders/mode', async (req, res) => res.json(await foldersQuick(folders.setMode(req.body?.mode))));
+api.post('/folders/reclassify', async (_req, res) => res.json(await foldersQuick(folders.reclassify())));
+api.post('/folders/tags', async (req, res) => res.json(await folders.setTags(req.body?.id, req.body?.tags ?? null)));
 
 // Geschmacks-Finder (KI über OpenRouter) und Diskografie-Lücken
 api.get('/discover', (_req, res) => res.json(discover.status()));

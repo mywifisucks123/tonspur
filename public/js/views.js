@@ -1037,14 +1037,32 @@ export function libraryView(initialTab, message) {
   function foldersPanel(fo) {
     if (!fo) return '';
     const t = (ms) => new Date(ms).toLocaleString('de-DE', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+    const mood = fo.mode !== 'source';
     return html`<div class="panel" data-folders>
       <div class="panel-head"><div><div class="panel-title">Ordner in Manet</div>
-        <div class="panel-sub">Tonspur legt in Jellyfin pro Gruppe eine Sammlung an (Stimmungen, Genres, Jahrzehnte, Künstler, Für dich …) und sortiert die Playlists hinein – in Manet unter Bibliothek → Sammlungen. Neue Playlists kommen automatisch dazu. Die Playlists selbst bleiben unverändert. Sammlungen sehen alle Jellyfin-Nutzer, darin aber nur die Playlists, die für sie freigegeben sind.</div></div>
+        <div class="panel-sub">Tonspur legt in Jellyfin Sammlungen an und sortiert die Playlists hinein – in Manet unter Bibliothek → Sammlungen. ${mood ? 'Wie bei Spotify nach Stimmung, Richtung, Sprache und Jahrzehnt; eine Playlist kann in mehreren Ordnern stecken. Tonspurs eigene Kategorien sind fest zugeordnet, den Rest ordnet die KI ein – ändern kannst du jede Playlist unten in der Liste.' : 'Nach Herkunft: Stimmungen, Genres, Künstler, Importiert, Eigene Playlists …'} Neue Playlists kommen automatisch dazu, die Playlists selbst bleiben unverändert. Sammlungen sehen alle Jellyfin-Nutzer, darin aber nur die Playlists, die für sie freigegeben sind.</div></div>
         <label class="switch"><input type="checkbox" data-folders-toggle ${fo.enabled ? 'checked' : ''}><span></span></label></div>
+      ${fo.enabled ? `<div class="row-inline">Ordner nach <select data-folders-mode><option value="mood" ${mood ? 'selected' : ''}>Stimmung, Richtung, Sprache</option><option value="source" ${mood ? '' : 'selected'}>Herkunft</option></select></div>` : ''}
+      ${fo.enabled && mood && !fo.ai ? '<p class="warn">Ohne OpenRouter-Schlüssel ordnet Tonspur nur seine eigenen Kategorien, Künstler und Radios ein – alles andere landet in „Weitere“, bis du es unten selbst zuordnest.</p>' : ''}
+      ${fo.enabled && mood && fo.aiError ? `<p class="warn">KI-Einordnung: ${esc(fo.aiError)} – betroffene Playlists stehen vorerst in „Weitere“.</p>` : ''}
       ${fo.running ? '<p class="muted">Sortiere ein … läuft im Hintergrund, du kannst die Seite verlassen.</p>' : fo.lastError ? `<p class="warn">${esc(fo.lastError)}</p>` : ''}
       ${fo.enabled && fo.groups.length ? `<div class="chip-group">${fo.groups.map((g) => `<span class="chip">${esc(g.name)} · ${g.count}</span>`).join('')}</div>` : ''}
-      ${fo.enabled ? `<div class="row-buttons"><button class="btn small" data-folders-run ${fo.running ? 'disabled' : ''}>${fo.running ? 'Sortiere ein …' : 'Jetzt einsortieren'}</button>${fo.lastRun ? `<span class="muted">zuletzt ${esc(t(fo.lastRun))}</span>` : ''}</div>` : ''}
+      ${fo.enabled ? `<div class="row-buttons"><button class="btn small" data-folders-run ${fo.running ? 'disabled' : ''}>${fo.running ? 'Sortiere ein …' : 'Jetzt einsortieren'}</button>${mood && fo.ai ? `<button class="btn small" data-folders-reclassify ${fo.running ? 'disabled' : ''}>Neu einordnen (KI)</button>` : ''}${fo.lastRun ? `<span class="muted">zuletzt ${esc(t(fo.lastRun))}</span>` : ''}</div>` : ''}
     </div>`;
+  }
+
+  // Ordner einer Playlist (nur bei Einteilung nach Stimmung): anzeigen und per Chips ändern
+  let folderEdit = null;
+  function folderLine(p) {
+    const fo = body.manageState?.folders;
+    if (!fo?.enabled || fo.mode === 'source' || !p.jellyfinId) return '';
+    const tags = fo.assign?.[p.jellyfinId] ?? [];
+    const own = fo.manual?.includes(p.jellyfinId);
+    const open = folderEdit === p.jellyfinId;
+    return html`<div class="mg-folders"><span class="panel-sub">Ordner: ${esc(tags.join(', ') || 'noch nicht eingeordnet')}${own ? ' · eigene Wahl' : ''}</span>
+        <button class="linkish" data-folder-edit="${esc(p.jellyfinId)}">${open ? 'fertig' : 'ändern'}</button></div>
+      ${open ? html`<div class="share-chips">${fo.taxonomy.map((x) => `<button class="chip ${tags.includes(x.name) ? 'on' : ''}" data-folder-tag="${esc(x.name)}" data-id="${esc(p.jellyfinId)}" title="${esc(x.axis)}">${esc(x.name)}</button>`).join('')}
+        ${own ? `<button class="chip" data-folder-auto="${esc(p.jellyfinId)}">Automatisch ↺</button>` : ''}</div>` : ''}`;
   }
 
   // Läuft das Einsortieren im Hintergrund weiter: nur das Panel alle 5 s auffrischen
@@ -1321,6 +1339,7 @@ export function libraryView(initialTab, message) {
           <div class="sp-title">${esc(p.name)}</div>
           <div class="sp-sub">${p.hidden && p.share?.hideSelf ? '<span class="hidden-badge">für dich ausgeblendet</span> ' : ''}${esc([p.source, p.count != null ? `${num(p.count)} ${p.count === 1 ? 'Song' : 'Songs'}` : null, p.customName ? 'eigener Name' : null, p.coverLocked ? 'eigenes Cover' : null].filter(Boolean).join(' · '))}</div>
           ${chips(p)}
+          ${folderLine(p)}
           ${p.writeError && p.writeError.reason !== 'reconnect' ? `<p class="warn">Schreiben fehlgeschlagen (${esc(p.writeError.op)}, ${p.writeError.attempts}/3${p.writeError.paused ? ', pausiert – „Jetzt abgleichen“ auf der Playlist-Seite startet neu' : ''}): ${esc(p.writeError.message)}</p>` : ''}
           <div class="mg-actions">
             <button data-pl-rename="${esc(p.jellyfinId)}">Umbenennen</button>
@@ -1609,6 +1628,18 @@ export function libraryView(initialTab, message) {
 
   body.addEventListener('change', async (e) => {
     const t = e.target;
+    if (t.matches('[data-folders-mode]')) {
+      t.disabled = true;
+      toast('Ordner werden umgebaut …');
+      try {
+        const r = await api.setFolderMode(t.value);
+        toast(r.running ? 'Ordner werden umgebaut … läuft im Hintergrund weiter' : r.lastError ? `Fehler: ${r.lastError}` : `${r.groups.length} Ordner aktuell`);
+      } catch (err) {
+        toast(`Fehler: ${err.message}`);
+      }
+      renderManage();
+      return;
+    }
     if (t.matches('[data-folders-toggle]')) {
       const on = t.checked;
       if (!on && !confirm('Ordner ausschalten? Tonspur löscht seine Sammlungen in Jellyfin – die Playlists darin bleiben erhalten.')) {
@@ -1699,6 +1730,48 @@ export function libraryView(initialTab, message) {
       }
     };
     if (tab === 'discover' && discoverClick(t)) return;
+    if (t.closest('[data-folder-edit]')) {
+      const id = t.closest('[data-folder-edit]').dataset.folderEdit;
+      folderEdit = folderEdit === id ? null : id;
+      drawManage();
+      return;
+    }
+    if (t.closest('[data-folder-tag], [data-folder-auto]')) {
+      const el = t.closest('[data-folder-tag], [data-folder-auto]');
+      const fo = body.manageState.folders;
+      let tags = null;
+      const id = el.dataset.id ?? el.dataset.folderAuto;
+      if (el.dataset.folderTag) {
+        const cur = new Set(fo.assign?.[id] ?? []);
+        if (cur.has(el.dataset.folderTag)) cur.delete(el.dataset.folderTag);
+        else cur.add(el.dataset.folderTag);
+        if (!cur.size) return toast('Mindestens ein Ordner – sonst „Weitere“ antippen');
+        tags = [...cur];
+      }
+      el.disabled = true;
+      api.setFolderTags(id, tags).then((r) => {
+        body.manageState.folders = r;
+        drawManage();
+        toast(tags ? 'Gespeichert – Manet zeigt es nach dem nächsten Einsortieren (gleich)' : 'Wieder automatisch');
+      }, (err) => {
+        el.disabled = false;
+        toast(`Fehler: ${err.message}`);
+      });
+      return;
+    }
+    if (t.closest('[data-folders-reclassify]')) {
+      if (!confirm('Alle Playlists neu von der KI einordnen lassen? Deine eigenen Zuordnungen bleiben. Kostet ein paar Cent.')) return;
+      const b = t.closest('[data-folders-reclassify]');
+      b.disabled = true;
+      api.reclassifyFolders().then((r) => {
+        toast(r.running ? 'Ordne neu ein … läuft im Hintergrund weiter' : r.lastError ? `Fehler: ${r.lastError}` : `${r.groups.length} Ordner aktuell`);
+        renderManage();
+      }, (err) => {
+        toast(`Fehler: ${err.message}`);
+        b.disabled = false;
+      });
+      return;
+    }
     if ((t.closest('[data-folders-run]'))) {
       const b = t.closest('[data-folders-run]');
       b.disabled = true;

@@ -23,3 +23,20 @@ test('Ohne Sync am Namen erkannt, sonst „Eigene Playlists“', () => {
   assert.equal(groupOf(null, 'KI: Nachtfahrt'), 'Für dich');
   assert.equal(groupOf(null, 'Meine Autofahrt'), 'Eigene Playlists');
 });
+
+test('Stimmungs-Ordner: jede Tonspur-Kategorie hat eine feste Zuordnung aus der Liste', async () => {
+  const { fixedTags, TAXONOMY } = await import('../src/folders.js');
+  const { CATEGORIES } = await import('../src/collection.js');
+  const names = new Set(TAXONOMY.map((t) => t.name));
+  for (const c of CATEGORIES) {
+    const tags = fixedTags(`col-${c.id}`);
+    assert.ok(tags?.length, `${c.id} ohne Ordner`);
+    for (const t of tags) assert.ok(names.has(t), `${c.id}: unbekannter Ordner ${t}`);
+    assert.deepEqual(fixedTags(null, `${c.name} (Sammlung)`), tags);
+  }
+  assert.deepEqual(fixedTags('col-deutschrap'), ['Deutschrap', 'Deutsch']);
+  assert.deepEqual(fixedTags('top-3'), ['Künstler']);
+  assert.deepEqual(fixedTags(null, 'Radio: Cro'), ['Künstler-Radio']);
+  assert.equal(fixedTags('sp-xyz', 'Sommer 2019'), null); // entscheidet die KI
+  assert.equal(fixedTags(null, 'KI: Party'), null);
+});

@@ -608,6 +608,13 @@ export async function playlistInfo(id) {
   return item ? { name: item.Name, imageTag: item.ImageTags?.Primary ?? null } : null;
 }
 
+/** Die ersten n Songs einer Playlist (für die Ordner-Einordnung). */
+export async function playlistSample(id, n = 10) {
+  const uid = await userId();
+  const res = await jf(`/Items?userId=${uid}&ParentId=${encodeURIComponent(id)}&Limit=${n}&Fields=Artists`, { timeout: 30000 });
+  return (res?.Items ?? []).map((i) => ({ title: i.Name, artist: i.Artists?.join(', ') ?? i.AlbumArtist ?? '' }));
+}
+
 /** Alle Playlists, die du siehst, plus die für dich ausgeblendeten des Hilfskontos. */
 export async function allPlaylists() {
   const uid = await userId();
