@@ -26,19 +26,45 @@ const ROUND_SIZE = 10;
 export const LIKED_ID = 'disc-liked';
 export const ALBUMS_ID = 'disc-albums';
 const wishId = (id) => `disc-wish-${id}`;
+export const AUTO_ID = 'disc-auto';
+
+// --- Autopilot: Vorlagen-Playlists und Nachschub, bis das Ziel erreicht ist -------------------
+export const PRESETS = [
+  { title: 'Club-Pop 2008–2013', text: 'Club-Pop-Hits 2008–2013 zum Vorglühen: Pitbull, Flo Rida, Black Eyed Peas, Kesha, LMFAO, Taio Cruz, David Guetta mit Gastsängern. Nur Uptempo mit großem Refrain zum Mitgrölen. Keine Balladen, keine totgespielten Dauerbrenner wie „Titanium“ – lieber die zweite Reihe der Hits, die man vergessen hat und sofort wieder mitsingt.' },
+  { title: 'R&B für den Club', text: 'R&B- und Pop-R&B-Clubtracks 2003–2012: Usher, Rihanna, Chris Brown, Ne-Yo, Ciara, Jason Derulo, Akon, Timbaland-Produktionen. Tanzbar und sexy, kein Kuschelrock, keine langsamen Liebesballaden.' },
+  { title: 'Latin-Party', text: 'Latin-Party zum Durchtanzen: Reggaeton und Latin-Club aus den 2000ern und 2010ern – Daddy Yankee, Shakira, Enrique Iglesias (die Tanz-Nummern), Don Omar, Pitbull auf Spanisch, J Balvin, Nicky Jam. Treibend und clubtauglich, kein schmalziger Latin-Pop, kein Flamenco, keine Gipsy-Kings-Gitarren.' },
+  { title: 'Dancehall und Sommer', text: 'Dancehall- und Reggae-Pop-Sommer: Sean Paul, Shaggy, Rihanna in ihrer Dancehall-Phase, Wayne Wonder, Kevin Lyttle, Beenie Man, Elephant Man, dazu moderne Afrobeats-Crossover. Sonne, Grill, gute Laune, durchgehend tanzbar.' },
+  { title: 'Crunk und Club-Hip-Hop', text: 'Club-Hip-Hop und Crunk zum Abfeiern: Lil Jon, Ying Yang Twins, Petey Pablo, 50 Cent, Nelly, T-Pain, Fetty Wap, Flo Rida in seiner Rap-Phase, Ludacris. Laute Hooks, Shout-Alongs, Bass. Kein Conscious-Rap, nichts Ruhiges.' },
+  { title: 'Rock\'n\'Roll', text: 'Rock\'n\'Roll der 50er und frühen 60er: Elvis, Chuck Berry, Little Richard, Jerry Lee Lewis, Buddy Holly, Bill Haley, Eddie Cochran, Fats Domino. Schnelle Nummern zum Tanzen, kaum langsame Songs. Neben den großen Hits auch weniger bekannte Kracher dieser Künstler.' },
+  { title: 'Crooner und Soul am Abend', text: 'Zeitlose Abendklassiker zum Kochen und Wein trinken: Sinatra, Dean Martin, Louis Armstrong, Ben E. King, Sam Cooke, Nat King Cole, Bobby Darin, Otis Redding, Etta James. Swing, Soul und Crooner mit Charme, eher entspannt als verschlafen. Keine Weihnachtslieder.' },
+  { title: 'Deutschrap Straße', text: 'Deutscher Straßenrap mit Hits und Hooks: Capital Bra, Bushido, Apache 207, Ufo361, Samra, Gzuz, Haftbefehl, Luciano, Bonez MC & RAF Camora. Harte, aber eingängige Tracks, die auch beim Autofahren laufen. Keine Disstracks ohne Hook.' },
+  { title: 'Deutschrap Party', text: 'Deutscher Party-Rap und Feel-Good-Rap: Ski Aggu, Cro, Nina Chuba, SDP, Trettmann, Juju, Shirin David, Apache 207 (die Sommerhits). Mitsingbar, sommerlich, gute Laune, nichts Hartes.' },
+  { title: 'Gym', text: 'Gym-Playlist mit Energie: Club-Hip-Hop, Crunk, harter Deutschrap und Pop-Rap mit Druck – Lil Jon, 50 Cent, Eminem-Workout-Klassiker, Apache 207, Capital Bra, Pitbull. 120–145 BPM, durchgehend Bass und Antrieb, kein langsamer Song.' },
+  { title: 'Autofahrt-Mix', text: 'Langer Roadtrip-Mix über alle meine Lieblingsrichtungen: 2000er-Club-Pop, R&B, Dancehall, Deutschrap und ein paar Rock\'n\'Roll-Klassiker. Songs zum lauten Mitsingen, gut durchgemischt, damit nie zwei ähnliche Songs hintereinander kommen.' },
+  { title: 'Vergessene Hits', text: 'Vergessene Party-Hits 2005–2014, die damals überall liefen und heute kaum noch gespielt werden: Pop, R&B, Dancehall, Club-Rap. Keine der 50 meistgestreamten Songs dieser Zeit, sondern die zweite und dritte Reihe, die man sofort wiedererkennt.' },
+];
+const presetKey = (text) => norm(text).slice(0, 45);
+const AUTO_TICK_MS = Number(process.env.DISCOVER_AUTO_MS) || 5 * 60 * 1000; // *_MS nur zum Testen
+const AUTO_LOW = 1500; // Nachschub, sobald weniger Songs in der Warteschlange stehen
+const AUTO_ARTISTS = 40; // Künstler pro Nachschub-Runde
+const AUTO_SONGS = 20; // Top-Songs je Künstler
 
 /**
  * @type {{note: string, rounds: {at: number, tracks: object[]}[], profile: null|{text: string, at: number},
  *   picks: null|{at: number, albums: object[], artists: object[]}, wishes: object[],
  *   albums: Record<string, {title: string, artist: string, at: number}>}}
  */
-let state = { note: '', rounds: [], profile: null, picks: null, wishes: [], albums: {} };
+let state = { note: '', rounds: [], profile: null, picks: null, wishes: [], albums: {}, auto: null };
+const autoDefaults = () => ({ enabled: false, target: 4000, added: 0, used: [], log: [], lastError: null, lastAt: null });
 let busy = null; // 'round' | 'picks' | 'wish' – läuft gerade eine KI-Anfrage?
 
 const save = () => writeJson(FILE, state).catch((err) => log('entdecken', err.message));
 
 export async function init() {
   state = { ...state, ...(await readJson(FILE, {})) };
+  state.auto = { ...autoDefaults(), ...state.auto };
+  setInterval(() => autoStep().catch(() => {}), AUTO_TICK_MS).unref();
+  if (state.auto.enabled) setTimeout(() => autoStep().catch(() => {}), 90 * 1000).unref();
 }
 
 // --- Signale: was wirklich von dir kommt ----------------------------------------------
@@ -379,11 +405,121 @@ async function computeGaps() {
 const gapsView = backgroundValue(computeGaps, { maxAge: 30 * 60 * 1000, wait: 2000 });
 export const gaps = () => gapsView.get();
 
+// --- Autopilot ----------------------------------------------------------------------
+
+let autoRunning = false;
+const autoLog = (text) => {
+  state.auto.log = [{ at: Date.now(), text }, ...state.auto.log].slice(0, 30);
+  log('entdecken', `Autopilot: ${text}`);
+};
+const presetDone = (p) => state.wishes.some((w) => presetKey(w.text) === presetKey(p.text) && w.accepted);
+
+/** Ein Schritt: erst offene Vorlagen (je Schritt eine), dann Künstler-Nachschub, wenn die Warteschlange knapp wird. */
+export async function autoStep({ force = false } = {}) {
+  const a = state.auto;
+  if (autoRunning || (!a.enabled && !force) || !ai.isConfigured() || busy) return status();
+  autoRunning = true;
+  try {
+    // 1. Vorlagen: offene Wunsch-Playlist erstellen und gleich übernehmen
+    const open = PRESETS.find((p) => !presetDone(p));
+    if (open) {
+      const existing = state.wishes.find((w) => presetKey(w.text) === presetKey(open.text));
+      let entry = existing;
+      if (!entry) {
+        await wish(open.text);
+        entry = state.wishes[0];
+      }
+      await acceptWish(entry.id);
+      a.added += entry.tracks.length;
+      autoLog(`Vorlage „${open.title}“ → Playlist „KI: ${entry.title}“ (${entry.tracks.length} Songs)`);
+    } else if (a.added >= a.target) {
+      if (a.enabled) autoLog(`Ziel erreicht (${a.added} Songs) – Autopilot pausiert`);
+      a.enabled = false;
+    } else if (force || collection.queueSize() < AUTO_LOW) {
+      // 2. Nachschub: Künstler, die zu deiner Bibliothek passen, je ihre Top-Songs
+      const n = await guarded('auto', () => moreArtists());
+      a.added += n;
+    }
+    a.lastError = null;
+  } catch (err) {
+    a.lastError = err.message;
+    log('entdecken', `Autopilot: ${err.message}`);
+  } finally {
+    a.lastAt = Date.now();
+    autoRunning = false;
+    await save();
+  }
+  return status();
+}
+
+/** KI schlägt passende Künstler vor (nie dieselben zweimal), Top-Songs kommen in „KI-Nachschub“. */
+async function moreArtists() {
+  const sig = await signals();
+  const index = await jellyfin.trackIndex({ maxAge: 10 * 60 * 1000 }).catch(() => null);
+  const library = index?.artists().slice(0, 80).map((x) => `${x.name} (${x.count})`) ?? [];
+  const used = state.auto.used;
+  const res = await ai.askJson({
+    system: SYSTEM,
+    maxTokens: 3000,
+    temperature: 0.7,
+    user: `${tasteText(sig)}
+${state.profile?.text ? `\nSein Profil: ${state.profile.text}` : ''}
+${library.length ? `\nSeine Bibliothek (Künstler mit den meisten Songs): ${library.join(', ')}` : ''}
+${used.length ? `\nSchon vorgeschlagen, NICHT wiederholen: ${used.slice(-400).join(', ')}` : ''}
+
+Aufgabe: ${AUTO_ARTISTS} Künstler, deren bekannteste Songs seine Bibliothek sinnvoll ergänzen – zu 75 % nah an dem, was er hört (alle seine Richtungen abdecken, nicht nur eine), zu 25 % angrenzende Entdeckungen. Bevorzugt Künstler mit vielen bekannten Songs. Nicht die Künstler, die oben in der Bibliothek schon mit vielen Songs stehen.
+Format: {"artists":[{"name":"…","why":"kurz, Deutsch"}]}`,
+  });
+  const have = new Set(artists.status().artists.map((x) => norm(x.name)));
+  let current = [];
+  try {
+    current = imports.get(AUTO_ID).tracks ?? [];
+  } catch {}
+  const ids = new Set(current.map((t) => String(t.id)));
+  const fresh = [];
+  const names = [];
+  for (const s of res.artists ?? []) {
+    if (!s?.name || used.some((u) => norm(u) === norm(s.name)) || have.has(norm(s.name))) continue;
+    const art = await findArtist(s.name);
+    if (!art) continue;
+    names.push(art.name);
+    const top = await deezer.artistTop(art.id, AUTO_SONGS).catch(() => []);
+    for (const t of top) {
+      if (ids.has(String(t.id)) || index?.find(t)) continue;
+      ids.add(String(t.id));
+      fresh.push(t);
+    }
+  }
+  state.auto.used = [...used, ...(res.artists ?? []).map((x) => x?.name).filter(Boolean)].slice(-1000);
+  if (!fresh.length) {
+    autoLog('Nachschub: keine neuen Songs gefunden');
+    return 0;
+  }
+  // Eine Liste ohne Jellyfin-Playlist – die Songs landen einfach in der Bibliothek
+  await imports.save(asImport(AUTO_ID, 'KI-Nachschub', [...current, ...fresh], fresh[0]?.cover));
+  await collection.setExtras({ [AUTO_ID]: 'KI-Nachschub' });
+  autoLog(`Nachschub: ${names.length} Künstler, ${fresh.length} neue Songs (${names.slice(0, 6).join(', ')}${names.length > 6 ? ' …' : ''})`);
+  return fresh.length;
+}
+
+/** Autopilot an/aus, Ziel in Songs. */
+export async function setAuto({ enabled, target } = {}) {
+  if (target !== undefined) {
+    const n = Number(target);
+    if (!Number.isInteger(n) || n < 500 || n > 20000) throw new HttpError(400, 'Ziel: 500 bis 20.000 Songs');
+    state.auto.target = n;
+  }
+  if (enabled !== undefined) state.auto.enabled = Boolean(enabled);
+  await save();
+  if (state.auto.enabled) setTimeout(() => autoStep().catch(() => {}), 1000);
+  return status();
+}
+
 // --- Status -------------------------------------------------------------------------
 
 export function status() {
   const rated = allRated();
-  const listIds = [LIKED_ID, ALBUMS_ID, ...state.wishes.filter((w) => w.accepted).map((w) => wishId(w.id))];
+  const listIds = [LIKED_ID, ALBUMS_ID, AUTO_ID, ...state.wishes.filter((w) => w.accepted).map((w) => wishId(w.id))];
   return {
     ai: ai.status(),
     busy,
@@ -395,6 +531,14 @@ export function status() {
     acceptedAlbums: Object.keys(state.albums),
     wishes: state.wishes.map(({ tracks, ...w }) => ({ ...w, count: tracks.length, sample: tracks.slice(0, 8).map(line) })),
     queued: collection.queuedFor(listIds),
+    auto: {
+      ...state.auto,
+      used: state.auto.used.length,
+      running: autoRunning,
+      queue: collection.queueSize(),
+      low: AUTO_LOW,
+      presets: PRESETS.map((p) => ({ title: p.title, done: presetDone(p) })),
+    },
   };
 }
 

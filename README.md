@@ -96,6 +96,8 @@ Diskografie-Lücken (ohne KI): Studioalben und EPs deiner Künstler, die noch ni
 
 Alles läuft über die Sammlungs-Warteschlange: vorrangig, mit Tageslimit, in MP3 320.
 
+Autopilot (oben in Entdecken, Schalter): lädt selbstständig nach, bis das Ziel (2.000–10.000 Songs) erreicht ist. Erst arbeitet er die 12 eingebauten Vorlagen ab (Club-Pop 2008–2013, R&B für den Club, Latin-Party, Dancehall, Crunk, Rock'n'Roll, Crooner, Deutschrap Straße und Party, Gym, Autofahrt-Mix, Vergessene Hits) – je eine Playlist „KI: …“, schon vorhandene werden erkannt. Danach, sobald weniger als 1.500 Songs in der Warteschlange stehen, alle 5 Minuten höchstens eine Runde: die KI nennt ~40 Künstler, die zu Bibliothek, Künstlerliste, Bewertungen und Profil passen (nie dieselben zweimal), Tonspur lädt je 20 Top-Songs. Diese Songs sammeln sich in der Liste „KI-Nachschub“ – ohne eigene Jellyfin-Playlist. „Jetzt eine Runde“ startet sofort. Listen mit Auswahl (Künstler-Vorschläge, Alben und Künstler aus dem Profil, Diskografie-Lücken) haben „alle auswählen“ / „keine“.
+
 ## Downloads (Bibliothek → Downloads)
 
 Übersicht über alles, was Sammlung, Künstler und Historie laden: wartet noch (mit voraussichtlichem Ende beim Tageslimit), läuft bei Deemix, heute geladen, Bibliotheksgröße. „Premium bis“ eintragen → Tonspur sagt, ob die Warteschlange bis dahin durchläuft. „Als Nächstes“ zeigt die Warteschlange nach Listen; „Vorziehen“ holt eine Liste komplett nach vorn. Fehlgeschlagene lassen sich gesammelt erneut versuchen.
@@ -148,7 +150,7 @@ Geladen wird nur über Deemix in MP3 320 (kein YouTube-Rückfall), höchstens 20
 
 Jellyfin nur nachts aktualisieren (Status → Jellyfin-Aktualisierung, Standard an): Neue Downloads meldet Tonspur nur zwischen 02 und 06 Uhr an Jellyfin – dann auch während weiter geladen wird. Tagsüber bleibt Jellyfin für Manet und Finamp frei, neue Songs erscheinen am nächsten Morgen. Im Homeserver-Compose hat Deemix doppelte CPU-Priorität, Jellyfin ein Viertel.
 
-Version: Bibliothek → Status zeigt oben „Tonspur Version N“ (= Nummer des Updates), das Log beim Start ebenso.
+Version: neben „Bibliothek“ steht „Version N“ (= Nummer des Updates), ebenso oben unter Status und im Log beim Start.
 
 ## Aufräumen, Qualität, Push (Bibliothek → Status)
 

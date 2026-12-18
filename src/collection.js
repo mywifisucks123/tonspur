@@ -544,6 +544,9 @@ export async function setExtras(changes) {
   pump().catch(() => {});
 }
 
+/** Songs in der Warteschlange (für den Autopiloten in Entdecken). */
+export const queueSize = () => state.queue.length;
+
 /** Wie viele Songs der Warteschlange gehören zu diesen Listen? */
 export const queuedFor = (ids) => {
   const set = new Set(ids);

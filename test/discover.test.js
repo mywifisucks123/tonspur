@@ -63,3 +63,11 @@ test('Ohne Bewertungen: Profil fasst nur echte Signale zusammen', () => {
   assert.match(text, /Pashanim \(12\)/);
   assert.doesNotMatch(text, /Spotify/);
 });
+
+test('Autopilot: Vorlagen sind eindeutig erkennbar', async () => {
+  const { PRESETS } = await import('../src/discover.js');
+  const { norm } = await import('../src/util.js');
+  const keys = PRESETS.map((p) => norm(p.text).slice(0, 45));
+  assert.equal(new Set(keys).size, PRESETS.length);
+  assert.ok(PRESETS.every((p) => p.text.length <= 500), 'Wunschtext höchstens 500 Zeichen');
+});

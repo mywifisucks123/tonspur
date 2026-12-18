@@ -606,13 +606,17 @@ export function libraryView(initialTab, message) {
 
   const el = view(html`
     <header class="page-head">
-      <h1 class="large-title">Bibliothek</h1>
+      <h1 class="large-title">Bibliothek <span class="app-version" data-app-version></span></h1>
       <div class="segmented">${LIB_TABS.map(([k, label]) => `<button data-tab="${k}">${label}</button>`).join('')}</div>
     </header>
     <div class="lib-body"></div>
   `);
   const body = el.querySelector('.lib-body');
   const seg = el.querySelector('.segmented');
+  api.version().then((v) => {
+    const tag = el.querySelector('[data-app-version]');
+    if (tag) tag.textContent = `Version ${v.version}`;
+  }, () => {});
 
   async function render() {
     clearInterval(timer);
@@ -1005,6 +1009,7 @@ export function libraryView(initialTab, message) {
     }
     box.innerHTML = html`<div class="panel-title">Vorschläge für dich</div>
       <div class="panel-sub">Künstler, die Deezer bei deinen Favoriten als ähnlich führt – je öfter, desto weiter oben. Vorausgewählt: alle, die zu mindestens zwei deiner Künstler passen.</div>
+      ${selAll('data-sugg-artist')}
       <div class="sugg-list">${list
         .map(
           (a) => html`<label class="sugg-row">
@@ -1111,6 +1116,29 @@ export function libraryView(initialTab, message) {
     return open ? `<div class="panel-sub">${esc(head)} – antippen zum Reinhören (volle Länge, lädt nichts herunter)</div>${rows}` : `<details><summary>${esc(head)}</summary>${rows}</details>`;
   }
 
+  function autoPanel(st) {
+    const a = st.auto;
+    if (!a) return '';
+    const t = (ms) => new Date(ms).toLocaleString('de-DE', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+    const open = a.presets.filter((p) => !p.done).length;
+    const pct = Math.min(100, Math.round((a.added / a.target) * 100));
+    return html`<div class="panel" data-disc-auto>
+      <div class="panel-head"><div><div class="panel-title">Autopilot</div>
+        <div class="panel-sub">Lädt selbstständig nach, bis das Ziel erreicht ist: erst die ${a.presets.length} Vorlagen-Playlists („KI: …“), dann – sobald weniger als ${num(a.low)} Songs in der Warteschlange stehen – je Runde ${'~'}40 Künstler, die zu deiner Bibliothek passen, mit ihren Top-Songs (Liste „KI-Nachschub“, ohne eigene Playlist). Kein Künstler kommt zweimal. Kosten: wenige Cent pro Runde.</div></div>
+        <label class="switch"><input type="checkbox" data-auto-toggle ${a.enabled ? 'checked' : ''} ${st.ai.configured ? '' : 'disabled'}><span></span></label></div>
+      <div class="row-inline">Ziel <select data-auto-target>${[2000, 4000, 6000, 10000].map((n) => `<option value="${n}" ${n === a.target ? 'selected' : ''}>${num(n)} Songs</option>`).join('')}</select>
+        <span class="muted">${num(a.added)} nachgeladen (${pct} %) · ${num(a.queue)} in der Warteschlange</span></div>
+      <div class="chip-group" style="justify-content:flex-start">${a.presets.map((p) => `<span class="chip ${p.done ? 'on' : ''}" title="${p.done ? 'erledigt' : 'offen'}">${esc(p.title)}</span>`).join('')}</div>
+      <div class="panel-sub">${open ? `${open} Vorlagen offen` : 'Alle Vorlagen erledigt'}${a.lastAt ? ` · zuletzt ${esc(t(a.lastAt))}` : ''}${a.running ? ' · arbeitet gerade …' : ''}</div>
+      ${a.lastError ? `<p class="warn">${esc(a.lastError)}</p>` : ''}
+      ${a.log?.length ? `<details><summary>Verlauf</summary>${a.log.map((l) => `<div><span class="muted">${esc(t(l.at))}</span> ${esc(l.text)}</div>`).join('')}</details>` : ''}
+      <div class="row-buttons"><button class="btn small" data-auto-run ${st.busy || a.running || !st.ai.configured ? 'disabled' : ''}>Jetzt eine Runde</button></div>
+    </div>`;
+  }
+
+  /** "alle auswählen / keine" für eine Liste von Checkboxen (Attributname) */
+  const selAll = (attr) => `<div class="chip-group sel-all"><button class="chip" data-check-all="${attr}">alle auswählen</button><button class="chip" data-check-none="${attr}">keine</button></div>`;
+
   function discPicks(st) {
     const p = st.picks;
     if (!p) return '';
@@ -1135,9 +1163,11 @@ export function libraryView(initialTab, message) {
       <div class="panel-title">Dein Profil</div>
       <div class="panel-sub disc-profile">${esc(st.profile?.text ?? '')}</div>
       <div class="col-group" style="margin:12px 0 0"><h2>${p.albums.length} Alben</h2></div>
+      ${selAll('data-pick-album')}
       <div class="sugg-list">${albums || '<div class="panel-sub">Keine Alben bei Deezer gefunden.</div>'}</div>
       <div class="col-group" style="margin:12px 0 0"><h2>${p.artists.length} Künstler</h2></div>
       <div class="panel-sub">Ausgewählte kommen in deine Künstlerliste (Top-Songs, ohne Radio).</div>
+      ${selAll('data-pick-artist')}
       <div class="sugg-list">${arts}</div>
       <div class="row-inline">Top <select data-pick-top>${[10, 25, 50].map((n) => `<option value="${n}" ${n === 25 ? 'selected' : ''}>${n} Songs</option>`).join('')}</select></div>
       <div class="row-buttons"><button class="btn small primary-red" data-pick-accept>Ausgewählte laden</button></div>
@@ -1148,12 +1178,12 @@ export function libraryView(initialTab, message) {
     body.innerHTML = skeleton(3);
     const st = await api.discover();
     if (tab !== 'discover') return;
-    const busyText = { round: 'KI stellt die nächste Runde zusammen …', picks: 'KI schreibt dein Profil und sucht Alben …', wish: 'KI baut deine Playlist …' }[st.busy];
+    const busyText = { round: 'KI stellt die nächste Runde zusammen …', picks: 'KI schreibt dein Profil und sucht Alben …', wish: 'KI baut deine Playlist …', auto: 'Autopilot sucht passende Künstler …' }[st.busy];
     const ai = st.ai.configured
       ? ''
       : '<p class="warn">Für den Geschmacks-Finder fehlt der OpenRouter-Schlüssel: <code>OPENROUTER_API_KEY=…</code> in die .env auf dem Server, dann Tonspur neu starten. Die Diskografie-Lücken unten gehen auch ohne.</p>';
     const [current, ...older] = st.rounds;
-    body.innerHTML = html`<div class="panel">
+    body.innerHTML = html`${autoPanel(st)}<div class="panel">
         <div class="panel-title">Geschmacks-Finder</div>
         <div class="panel-sub">Die KI spielt dir Runden mit je 10 bewusst unterschiedlichen Songs vor. Du hörst rein und bewertest – jede Runde lernt aus allen Bewertungen. Was dir gefällt, landet in der Playlist „Gefällt mir (Finder)“ und wird geladen. Nach ein paar Runden: Profil und Album-Vorschläge.</div>
         ${ai}
@@ -1182,7 +1212,7 @@ export function libraryView(initialTab, message) {
           .join('')}
       </div>
       <div class="panel" data-disc-gaps><div class="panel-title">Diskografie-Lücken</div><div class="panel-sub">Suche fehlende Alben deiner Künstler …</div></div>`;
-    if (st.busy) setTimeout(() => tab === 'discover' && renderDiscover().catch(() => {}), 4000);
+    if (st.busy || st.auto?.running) setTimeout(() => tab === 'discover' && renderDiscover().catch(() => {}), 5000);
     renderGaps().catch((err) => {
       const box = body.querySelector('[data-disc-gaps]');
       if (box) box.innerHTML = `<div class="panel-title">Diskografie-Lücken</div><p class="warn">${esc(err.message)}</p>`;
@@ -1200,6 +1230,7 @@ export function libraryView(initialTab, message) {
     const total = g.albums.length;
     box.innerHTML = html`<div class="panel-title">Diskografie-Lücken</div>
       <div class="panel-sub">Studioalben und EPs deiner Künstler (Künstlerliste, im Finder gemocht, meistgehört), die noch nicht in der Bibliothek sind. ${total ? `${total} Alben bei ${g.artists.length} Künstlern.` : 'Keine Lücken gefunden.'}</div>
+      ${total ? selAll('data-gap-album') : ''}
       ${g.artists
         .map(
           (a) => html`<details class="disc-gap"><summary>${esc(a.name)} <span class="muted">· ${a.albums.length} fehlen${a.libSongs ? ` · ${a.libSongs} Songs da` : ''}</span></summary>
@@ -1219,6 +1250,14 @@ export function libraryView(initialTab, message) {
   /** Klicks im Tab Entdecken. true = erledigt. */
   function discoverClick(t) {
     let el;
+    if ((el = t.closest('[data-auto-run]'))) {
+      el.disabled = true;
+      api.discoverAutoRun().then(() => {
+        toast('Autopilot-Runde läuft – dauert 1–3 Minuten');
+        setTimeout(() => tab === 'discover' && renderDiscover().catch(() => {}), 5000);
+      }, (err) => toast(`Fehler: ${err.message}`));
+      return true;
+    }
     if ((el = t.closest('[data-rate]'))) {
       const v = Number(el.dataset.value);
       const on = el.classList.contains('on');
@@ -1633,6 +1672,17 @@ export function libraryView(initialTab, message) {
 
   body.addEventListener('change', async (e) => {
     const t = e.target;
+    if (t.matches('[data-auto-toggle], [data-auto-target]')) {
+      try {
+        const patch = t.matches('[data-auto-toggle]') ? { enabled: t.checked } : { target: Number(t.value) };
+        await api.discoverAuto(patch);
+        toast(patch.enabled === true ? 'Autopilot an – lädt ab jetzt selbstständig nach' : patch.enabled === false ? 'Autopilot aus' : `Ziel: ${num(patch.target)} Songs`);
+      } catch (err) {
+        toast(`Fehler: ${err.message}`);
+      }
+      if (tab === 'discover') setTimeout(() => renderDiscover().catch(() => {}), 1500);
+      return;
+    }
     if (t.matches('[data-scan-night]')) {
       try {
         await api.saveSettings({ scanNight: t.checked });
@@ -1721,6 +1771,16 @@ export function libraryView(initialTab, message) {
   });
 
   body.addEventListener('click', async (e) => {
+    const all = e.target.closest('[data-check-all], [data-check-none]');
+    if (all) {
+      e.preventDefault();
+      const attr = all.dataset.checkAll ?? all.dataset.checkNone;
+      const on = Boolean(all.dataset.checkAll);
+      const boxes = body.querySelectorAll(`input[${attr}]:not(:disabled)`);
+      boxes.forEach((b) => (b.checked = on));
+      toast(on ? `${boxes.length} ausgewählt` : 'Auswahl aufgehoben');
+      return;
+    }
     const retry = e.target.closest('[data-retry]');
     if (retry) {
       const [type, id] = retry.dataset.retry.split(':');

@@ -274,6 +274,12 @@ api.post('/discover/accept', async (req, res) => res.json(await discover.acceptP
 api.post('/discover/wish', async (req, res) => res.json(await discover.wish(req.body?.text)));
 api.post('/discover/wish/:id/accept', async (req, res) => res.json(await discover.acceptWish(req.params.id)));
 api.get('/discover/gaps', async (_req, res) => res.json(await discover.gaps()));
+api.post('/discover/auto', async (req, res) => res.json(await discover.setAuto(req.body ?? {})));
+// Eine Runde sofort – im Hintergrund, die Seite fragt den Stand danach ab
+api.post('/discover/auto/run', (_req, res) => {
+  discover.autoStep({ force: true }).catch(() => {});
+  res.json({ started: true });
+});
 
 // Download-Übersicht
 // Jellyfin-Verbindung (Quick Connect) für Name und Freigabe deiner Playlists – der Token verlässt den Server nie
