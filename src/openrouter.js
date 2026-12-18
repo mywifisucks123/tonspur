@@ -38,12 +38,43 @@ export function parseJson(text) {
   try {
     return JSON.parse(s.slice(start, end + 1));
   } catch {
+    // Abgeschnittene Antwort retten: hinter dem letzten vollständigen Eintrag schließen
+    let cut = end;
+    for (let i = 0; i < 60 && cut > start; i++) {
+      for (const tail of [']}', ']}]}', '}]}', '}']) {
+        try {
+          return JSON.parse(s.slice(start, cut + 1) + tail);
+        } catch {}
+      }
+      cut = s.lastIndexOf('}', cut - 1);
+    }
     throw new HttpError(502, 'KI-Antwort war kein gültiges JSON – bitte erneut versuchen');
   }
 }
 
-/** Eine Anfrage, Antwort als JSON-Objekt. */
+/**
+ * Eine Anfrage, Antwort als JSON-Objekt. Kommt kein brauchbares JSON (leer, Text statt JSON,
+ * abgeschnitten), wird bis zu zweimal neu gefragt – nüchterner und mit mehr Platz.
+ */
 export async function askJson({ system, user, maxTokens = 4000, temperature = 0.8 }) {
+  let lastErr;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      return await askOnce({
+        system,
+        user: attempt ? `${user}\n\nWICHTIG: Antworte ausschließlich mit dem JSON-Objekt, beginnend mit { – ohne Text davor oder danach.` : user,
+        maxTokens: Math.round(maxTokens * (1 + attempt * 0.5)),
+        temperature: Math.max(0.2, temperature - attempt * 0.3),
+      });
+    } catch (err) {
+      if (!err.badJson) throw err; // Schlüssel, Guthaben, Modell: Wiederholen hilft nicht
+      lastErr = err;
+    }
+  }
+  throw lastErr;
+}
+
+async function askOnce({ system, user, maxTokens, temperature }) {
   if (!isConfigured()) throw new HttpError(503, 'OPENROUTER_API_KEY fehlt in der .env');
   const m = await model();
   const res = await fetch(`${config.openrouter.url}/chat/completions`, {
@@ -76,9 +107,18 @@ export async function askJson({ system, user, maxTokens = 4000, temperature = 0.
   usage.calls++;
   usage.tokens += body?.usage?.total_tokens ?? 0;
   usage.cost += Number(body?.usage?.cost ?? 0);
-  const text = body?.choices?.[0]?.message?.content ?? '';
+  const choice = body?.choices?.[0];
+  const text = choice?.message?.content ?? '';
   log('ki', `${m}: ${body?.usage?.total_tokens ?? '?'} Tokens${body?.usage?.cost ? `, $${Number(body.usage.cost).toFixed(4)}` : ''}`);
-  return parseJson(text);
+  try {
+    return parseJson(text);
+  } catch (err) {
+    // Für die Fehlersuche: Ende-Grund und Anfang der Antwort (nie der Schlüssel)
+    const why = choice?.error?.message ?? choice?.finish_reason ?? body?.error?.message ?? '?';
+    log('ki', `Antwort ohne brauchbares JSON (Grund: ${why}, ${text.length} Zeichen): ${text.slice(0, 160).replace(/\s+/g, ' ')}`);
+    err.badJson = true;
+    throw err;
+  }
 }
 
 export const status = () => ({ configured: isConfigured(), model: config.openrouter.model || resolved?.id || null, usage });

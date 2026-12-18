@@ -1120,16 +1120,17 @@ export function libraryView(initialTab, message) {
     const a = st.auto;
     if (!a) return '';
     const t = (ms) => new Date(ms).toLocaleString('de-DE', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
-    const open = a.presets.filter((p) => !p.done).length;
+    const open = a.presets.filter((p) => !p.done && !p.skipped).length;
+    const skipped = a.presets.filter((p) => p.skipped).length;
     const pct = Math.min(100, Math.round((a.added / a.target) * 100));
     return html`<div class="panel" data-disc-auto>
       <div class="panel-head"><div><div class="panel-title">Autopilot</div>
-        <div class="panel-sub">Lädt selbstständig nach, bis das Ziel erreicht ist: erst die ${a.presets.length} Vorlagen-Playlists („KI: …“), dann – sobald weniger als ${num(a.low)} Songs in der Warteschlange stehen – je Runde ${'~'}40 Künstler, die zu deiner Bibliothek passen, mit ihren Top-Songs (Liste „KI-Nachschub“, ohne eigene Playlist). Kein Künstler kommt zweimal. Kosten: wenige Cent pro Runde.</div></div>
+        <div class="panel-sub">Lädt selbstständig nach, bis das Ziel erreicht ist: die ${a.presets.length} Vorlagen-Playlists („KI: …“) und – sobald weniger als ${num(a.low)} Songs in der Warteschlange stehen, im Wechsel – je Runde ${'~'}40 Künstler, die zu deiner Bibliothek passen, mit ihren Top-Songs (Liste „KI-Nachschub“, ohne eigene Playlist). Kein Künstler kommt zweimal. Kosten: wenige Cent pro Runde.</div></div>
         <label class="switch"><input type="checkbox" data-auto-toggle ${a.enabled ? 'checked' : ''} ${st.ai.configured ? '' : 'disabled'}><span></span></label></div>
       <div class="row-inline">Ziel <select data-auto-target>${[2000, 4000, 6000, 10000].map((n) => `<option value="${n}" ${n === a.target ? 'selected' : ''}>${num(n)} Songs</option>`).join('')}</select>
         <span class="muted">${num(a.added)} nachgeladen (${pct} %) · ${num(a.queue)} in der Warteschlange</span></div>
-      <div class="chip-group" style="justify-content:flex-start">${a.presets.map((p) => `<span class="chip ${p.done ? 'on' : ''}" title="${p.done ? 'erledigt' : 'offen'}">${esc(p.title)}</span>`).join('')}</div>
-      <div class="panel-sub">${open ? `${open} Vorlagen offen` : 'Alle Vorlagen erledigt'}${a.lastAt ? ` · zuletzt ${esc(t(a.lastAt))}` : ''}${a.running ? ' · arbeitet gerade …' : ''}</div>
+      <div class="chip-group" style="justify-content:flex-start">${a.presets.map((p) => `<span class="chip ${p.done ? 'on' : ''}" title="${p.done ? 'erledigt' : p.skipped ? 'übersprungen (KI-Fehler)' : 'offen'}"${p.skipped ? ' style="opacity:.45;text-decoration:line-through"' : ''}>${esc(p.title)}</span>`).join('')}</div>
+      <div class="panel-sub">${open ? `${open} Vorlagen offen` : 'Alle Vorlagen erledigt'}${skipped ? ` · ${skipped} übersprungen` : ''}${a.lastAt ? ` · zuletzt ${esc(t(a.lastAt))}` : ''}${a.running ? ' · arbeitet gerade …' : ''}</div>
       ${a.lastError ? `<p class="warn">${esc(a.lastError)}</p>` : ''}
       ${a.log?.length ? `<details><summary>Verlauf</summary>${a.log.map((l) => `<div><span class="muted">${esc(t(l.at))}</span> ${esc(l.text)}</div>`).join('')}</details>` : ''}
       <div class="row-buttons"><button class="btn small" data-auto-run ${st.busy || a.running || !st.ai.configured ? 'disabled' : ''}>Jetzt eine Runde</button></div>

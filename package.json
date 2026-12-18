@@ -1,6 +1,6 @@
 {
   "name": "tonspur",
-  "version": "37.0.0",
+  "version": "38.0.0",
   "description": "Persönlicher Musik-Player als iOS-PWA mit Jellyfin-Bibliothek, Sofort-Streaming und automatischem Deemix-Download",
   "private": true,
   "type": "module",

@@ -71,3 +71,11 @@ test('Autopilot: Vorlagen sind eindeutig erkennbar', async () => {
   assert.equal(new Set(keys).size, PRESETS.length);
   assert.ok(PRESETS.every((p) => p.text.length <= 500), 'Wunschtext höchstens 500 Zeichen');
 });
+
+test('parseJson rettet abgeschnittene Antworten', async () => {
+  const { parseJson } = await import('../src/openrouter.js');
+  const cut = '{"title":"X","tracks":[{"artist":"A","title":"1"},{"artist":"B","title":"2"},{"artist":"C","ti';
+  const r = parseJson(cut);
+  assert.equal(r.tracks.length, 2);
+  assert.throws(() => parseJson('Tut mir leid, dazu kann ich nichts sagen.'), /ohne JSON/);
+});

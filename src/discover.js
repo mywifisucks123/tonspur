@@ -413,16 +413,32 @@ const autoLog = (text) => {
   log('entdecken', `Autopilot: ${text}`);
 };
 const presetDone = (p) => state.wishes.some((w) => presetKey(w.text) === presetKey(p.text) && w.accepted);
+const PRESET_TRIES = 2; // danach wird eine Vorlage übersprungen statt den Autopiloten zu blockieren
+const presetSkipped = (p) => (state.auto.failed?.[presetKey(p.text)] ?? 0) >= PRESET_TRIES;
 
-/** Ein Schritt: erst offene Vorlagen (je Schritt eine), dann Künstler-Nachschub, wenn die Warteschlange knapp wird. */
+/**
+ * Ein Schritt. Ist die Warteschlange knapp, kommt Künstler-Nachschub (große Mengen) im Wechsel
+ * mit den Vorlagen; sonst je Schritt eine offene Vorlage. Scheitert eine Vorlage zweimal, wird
+ * sie übersprungen.
+ */
 export async function autoStep({ force = false } = {}) {
   const a = state.auto;
   if (autoRunning || (!a.enabled && !force) || !ai.isConfigured() || busy) return status();
   autoRunning = true;
+  a.failed ??= {};
+  let open = null;
   try {
-    // 1. Vorlagen: offene Wunsch-Playlist erstellen und gleich übernehmen
-    const open = PRESETS.find((p) => !presetDone(p));
-    if (open) {
+    open = PRESETS.find((p) => !presetDone(p) && !presetSkipped(p));
+    const low = collection.queueSize() < AUTO_LOW;
+    const wantMore = a.added < a.target && (force || low) && (!open || a.lastKind !== 'more');
+    if (wantMore) {
+      // Nachschub: Künstler, die zu deiner Bibliothek passen, je ihre Top-Songs
+      a.lastKind = 'more';
+      open = null;
+      const n = await guarded('auto', () => moreArtists());
+      a.added += n;
+    } else if (open) {
+      a.lastKind = 'preset';
       const existing = state.wishes.find((w) => presetKey(w.text) === presetKey(open.text));
       let entry = existing;
       if (!entry) {
@@ -430,19 +446,21 @@ export async function autoStep({ force = false } = {}) {
         entry = state.wishes[0];
       }
       await acceptWish(entry.id);
+      delete a.failed[presetKey(open.text)];
       a.added += entry.tracks.length;
       autoLog(`Vorlage „${open.title}“ → Playlist „KI: ${entry.title}“ (${entry.tracks.length} Songs)`);
     } else if (a.added >= a.target) {
       if (a.enabled) autoLog(`Ziel erreicht (${a.added} Songs) – Autopilot pausiert`);
       a.enabled = false;
-    } else if (force || collection.queueSize() < AUTO_LOW) {
-      // 2. Nachschub: Künstler, die zu deiner Bibliothek passen, je ihre Top-Songs
-      const n = await guarded('auto', () => moreArtists());
-      a.added += n;
     }
     a.lastError = null;
   } catch (err) {
     a.lastError = err.message;
+    if (open) {
+      const key = presetKey(open.text);
+      a.failed[key] = (a.failed[key] ?? 0) + 1;
+      if (a.failed[key] >= PRESET_TRIES) autoLog(`Vorlage „${open.title}“ übersprungen (${err.message})`);
+    }
     log('entdecken', `Autopilot: ${err.message}`);
   } finally {
     a.lastAt = Date.now();
@@ -537,7 +555,8 @@ export function status() {
       running: autoRunning,
       queue: collection.queueSize(),
       low: AUTO_LOW,
-      presets: PRESETS.map((p) => ({ title: p.title, done: presetDone(p) })),
+      failed: undefined,
+      presets: PRESETS.map((p) => ({ title: p.title, done: presetDone(p), skipped: !presetDone(p) && presetSkipped(p) })),
     },
   };
 }
