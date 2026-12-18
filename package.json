@@ -1,6 +1,6 @@
 {
   "name": "tonspur",
-  "version": "1.0.0",
+  "version": "39.0.0",
   "description": "Persönlicher Musik-Player als iOS-PWA mit Jellyfin-Bibliothek, Sofort-Streaming und automatischem Deemix-Download",
   "private": true,
   "type": "module",
@@ -8,7 +8,8 @@
   "scripts": {
     "start": "node src/server.js",
     "dev": "node --watch src/server.js",
-    "icons": "bash scripts/make-icons.sh"
+    "icons": "bash scripts/make-icons.sh",
+    "test": "node --test test/*.test.js"
   },
   "engines": {
     "node": ">=20.12"
