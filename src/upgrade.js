@@ -82,14 +82,19 @@ export async function status() {
 
 export async function start() {
   if (running) throw new HttpError(409, 'Upgrade läuft schon');
-  if (deemix.quality().bitrate < 3) {
-    throw new HttpError(409, 'Deemix lädt gerade nur MP3 128 – erst Premium-ARL eintragen und Tonspur neu starten');
+  if (deemix.quality().free) {
+    throw new HttpError(409, 'Gratis-Modus: das Upgrade geht nur mit Deezer Premium. Mit neuem Premium unter Downloads „Premium prüfen“ tippen.');
   }
   const low = (await scan()).filter((l) => !state[l.id]);
   running = true;
   (async () => {
     let queued = 0;
     for (const item of low) {
+      // Premium doch nicht (mehr) da → aufhören, ohne Songs als gescheitert abzuhaken
+      if (deemix.quality().free) {
+        log('upgrade', 'Deemix lädt nur MP3 128 – Upgrade angehalten');
+        break;
+      }
       try {
         const dz = await spotify.findOnDeezer({ title: item.title, artist: item.artist, artists: [item.artist], duration: item.duration });
         // Streng: die alte Datei wird ersetzt, ein falscher Treffer (z. B. DJ-Mix ↔ gleichnamiger
@@ -110,7 +115,11 @@ export async function start() {
         const job = await downloads.enqueue({ type: 'track', id: String(dz.id), reason: 'Qualitäts-Upgrade', force: true, meta: { upgrade: true } });
         state[item.id].jobKey = job.key;
         queued++;
-        if (job.status === 'failed') await giveBack(item.id, job.error);
+        if (job.status === 'failed' && /lädt gerade nur/.test(job.error ?? '')) {
+          await giveBack(item.id, job.error);
+          delete state[item.id]; // kein Fehler des Songs – beim nächsten Upgrade wieder dabei
+          queued--;
+        } else if (job.status === 'failed') await giveBack(item.id, job.error);
       } catch (err) {
         log('upgrade', `${item.name}: ${err.message}`);
         if (state[item.id]?.backup) await giveBack(item.id, err.message);

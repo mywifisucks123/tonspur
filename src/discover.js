@@ -11,6 +11,7 @@ import { createHash } from 'node:crypto';
 import path from 'node:path';
 import * as artists from './artists.js';
 import * as collection from './collection.js';
+import * as deemix from './deemix.js';
 import { VERSION, config } from './config.js';
 import * as deezer from './deezer.js';
 import * as history from './history.js';
@@ -426,6 +427,8 @@ const presetSkipped = (p) => (state.auto.failed?.[presetKey(p.text)] ?? 0) >= PR
 export async function autoStep({ force = false } = {}) {
   const a = state.auto;
   if (autoRunning || (!a.enabled && !force) || !ai.isConfigured() || busy) return status();
+  // Ohne Premium kein Nachschub: im Gratis-Modus wird nur gezielt geladen (und später ersetzt)
+  if (deemix.quality().free) return status();
   autoRunning = true;
   a.failed ??= {};
   let open = null;
@@ -555,6 +558,7 @@ export function status() {
       ...state.auto,
       used: state.auto.used.length,
       running: autoRunning,
+      free: deemix.quality().free,
       queue: collection.queueSize(),
       low: AUTO_LOW,
       failed: undefined,

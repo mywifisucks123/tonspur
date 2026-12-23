@@ -26,6 +26,9 @@ const ATTEMPT_FACTOR = 1.5; // Schutz fürs Deezer-Konto: höchstens 1,5 × Tage
 export const isTransient = (error = '') =>
   /Zeitüberschreitung|Neustart|verschwunden|nicht erreichbar|timeout|timed out|aborted|ECONN|EAI_AGAIN|fetch failed|socket|503|502|504/i.test(error) &&
   !/nicht verfügbar|128|schon geladen/i.test(error);
+// Gratis-Modus (kein Premium): nur deine Listen (Wünsche, Künstler, Verlauf, Imports) in MP3 128,
+// höchstens so viele pro Tag. Die großen Sammlungs-Kategorien warten auf Premium. 0 = gar nichts.
+export const FREE_LIMITS = [0, 100, 250, 500];
 const PUMP_MS = Number(process.env.COLLECTION_PUMP_MS) || 60 * 1000; // *_MS nur zum Testen
 
 const D = 'Jahrzehnte';
@@ -169,7 +172,7 @@ const saveSoon = () => {
 const today = () => new Date().toISOString().slice(0, 10);
 
 export async function init() {
-  state = { targets: {}, cats: {}, queue: [], queued: 0, dailyLimit: 1000, day: today(), today: 0, paused: false, notice: null, ...(await readJson(FILE, {})) };
+  state = { targets: {}, cats: {}, queue: [], queued: 0, dailyLimit: 1000, freeLimit: 250, day: today(), today: 0, paused: false, notice: null, ...(await readJson(FILE, {})) };
   // Nach Neustart unterbrochene Zusammenstellung neu anstoßen
   // Nach Neustart unterbrochene oder geänderte Kategorien (neue Suchdefinition) neu zusammenstellen
   const outdated = Object.keys(state.targets).some((id) => {
@@ -362,27 +365,42 @@ async function pump() {
   pumping = true;
   try {
     if (state.day !== today()) Object.assign(state, { day: today(), today: 0, doneToday: 0 });
-    if (deemix.quality().bitrate < 3) {
-      state.notice = 'Deemix lädt gerade nur MP3 128 (Premium abgelaufen?) – die Sammlung wartet, bis wieder 320 geht. Nach neuem Premium Tonspur neu starten.';
+    const free = deemix.quality().free;
+    const limit = free ? Math.min(state.freeLimit ?? 250, state.dailyLimit) : state.dailyLimit;
+    const isExtra = (item) => Boolean(state.extra?.[item.cat]);
+    if (free && !limit) {
+      state.notice = 'Gratis-Modus: aus der Warteschlange wird nichts geladen (0 pro Tag). Spotify-Sync und Suche laden weiter in MP3 128.';
+      return;
+    }
+    if (free && !state.queue.some(isExtra)) {
+      state.notice = 'Gratis-Modus: die Sammlungs-Kategorien warten auf Premium. Deine eigenen Listen sind durch.';
       return;
     }
     // Das Tageslimit zählt fertige Downloads – Fehlschläge fressen es nicht mehr auf.
     // Zusätzlich höchstens 1,5 × Limit Versuche pro Tag (Schutz fürs Deezer-Konto).
     const open = downloads.list().filter((j) => j.reason?.startsWith('Sammlung') && ['queued', 'downloading'].includes(j.status)).length;
     const done = state.doneToday ?? 0;
-    const attemptCap = Math.ceil(state.dailyLimit * ATTEMPT_FACTOR);
-    if (done >= state.dailyLimit) {
-      state.notice = `Tageslimit erreicht (${state.dailyLimit} fertig) – morgen geht es weiter.`;
+    const attemptCap = Math.ceil(limit * ATTEMPT_FACTOR);
+    if (done >= limit) {
+      state.notice = free
+        ? `Gratis-Modus: heute ${limit} Songs in MP3 128 geladen – morgen geht es weiter. Im nächsten Premium-Monat bringt das Qualitäts-Upgrade sie auf 320.`
+        : `Tageslimit erreicht (${state.dailyLimit} fertig) – morgen geht es weiter.`;
       return;
     }
     if (state.today >= attemptCap) {
       state.notice = `Heute schon ${state.today} Versuche, aber nur ${done} fertig – zum Schutz deines Deezer-Kontos geht es morgen weiter.`;
       return;
     }
-    state.notice = null;
-    let room = Math.min(PARALLEL - open, state.dailyLimit - done - open, attemptCap - state.today);
+    state.notice = free
+      ? `Gratis-Modus: lädt nur deine eigenen Listen in MP3 128, höchstens ${limit} am Tag. Die Sammlungs-Kategorien warten auf Premium.`
+      : null;
+    let room = Math.min(PARALLEL - open, limit - done - open, attemptCap - state.today);
     while (room > 0 && state.queue.length) {
-      const item = state.queue.shift();
+      // Premium mitten im Laden weg (Deemix meldet nur noch 128) → ab hier Gratis-Regeln
+      if (!free && deemix.quality().free) break;
+      const at = free ? state.queue.findIndex(isExtra) : 0;
+      if (at < 0) break;
+      const [item] = state.queue.splice(at, 1);
       const cat = byId.get(item.cat);
       const existing = downloads.get(`track:${item.id}`);
       if (existing && existing.status !== 'failed') continue;
@@ -390,7 +408,7 @@ async function pump() {
         const label = cat?.name ?? state.extra?.[item.cat] ?? '';
         // Kategorien: nur Deezer. Extra-Listen (deine eigene Historie) dürfen auf YouTube ausweichen.
         const extra = Boolean(state.extra?.[item.cat]);
-        const job = await downloads.enqueue({ type: 'track', id: item.id, reason: `Sammlung ${label}`.trim(), meta: { noFallback: !extra, minBitrate: 3 } });
+        const job = await downloads.enqueue({ type: 'track', id: item.id, reason: `Sammlung ${label}`.trim(), meta: { noFallback: !extra || free, minBitrate: free ? 1 : 3 } });
         // Nur frisch eingereihte zählen (nicht "schon da" oder schon früher geladen)
         if (['queued', 'downloading'].includes(job.status)) {
           state.today++;
@@ -399,6 +417,8 @@ async function pump() {
         }
       } catch (err) {
         log('sammlung', `${item.id}: ${err.message}`);
+        // Nur die Qualität passte nicht (Premium gerade weg) → Song bleibt in der Warteschlange
+        if (/lädt gerade nur/.test(err.message)) state.queue.splice(at, 0, item);
       }
     }
     if (!state.queue.length) {
@@ -502,6 +522,8 @@ export async function overview() {
     doneToday: state.day === today() ? state.doneToday ?? 0 : 0,
     retried: state.stats?.retried ?? 0,
     dailyLimit: state.dailyLimit,
+    freeLimit: state.freeLimit ?? 250,
+    freeLimits: FREE_LIMITS,
     paused: state.paused,
     notice: state.notice,
     quality: deemix.quality(),
@@ -554,7 +576,7 @@ export const queuedFor = (ids) => {
 };
 
 /** targets: {catId: Anzahl} (0 = Kategorie entfernen), dailyLimit, paused, refresh: [catId] oder 'all' */
-export async function update({ targets, dailyLimit, paused, refresh } = {}) {
+export async function update({ targets, dailyLimit, freeLimit, paused, refresh } = {}) {
   if (refresh) {
     // Neu zusammenstellen (z. B. einmal im Jahr im Premium-Monat): Deezers Playlists ändern sich,
     // neue Hits kommen dazu. Songs, die rausfallen, bleiben auf der Platte (Aufräumen entscheidet).
@@ -568,6 +590,11 @@ export async function update({ targets, dailyLimit, paused, refresh } = {}) {
     const n = Number(dailyLimit);
     if (!Number.isInteger(n) || n < 50 || n > 5000) throw new HttpError(400, 'Tageslimit: 50 bis 5000');
     state.dailyLimit = n;
+  }
+  if (freeLimit !== undefined) {
+    const n = Number(freeLimit);
+    if (!FREE_LIMITS.includes(n)) throw new HttpError(400, `Gratis-Limit: ${FREE_LIMITS.join(', ')}`);
+    state.freeLimit = n;
   }
   if (paused !== undefined) state.paused = Boolean(paused);
   if (targets) {
@@ -598,7 +625,7 @@ export async function update({ targets, dailyLimit, paused, refresh } = {}) {
   }
   await save();
   if (targets) collectMissing().catch((err) => log('sammlung', err.message));
-  if (paused === false) pump().catch(() => {});
+  if (paused === false || freeLimit !== undefined) pump().catch(() => {});
   return status();
 }
 

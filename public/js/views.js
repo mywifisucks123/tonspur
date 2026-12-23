@@ -746,7 +746,8 @@ export function libraryView(initialTab, message) {
     const daysLeft = o.premiumUntil ? Math.ceil((new Date(`${o.premiumUntil}T23:59:59`) - Date.now()) / 86400000) : null;
     // Reicht das Premium? Was in den verbleibenden Tagen noch geht
     let premiumNote = '';
-    if (daysLeft !== null && o.queue) {
+    const free = Boolean(o.quality?.free);
+    if (daysLeft !== null && o.queue && !free) {
       const capacity = Math.max(0, o.dailyLimit - o.doneToday) + Math.max(0, daysLeft - 1) * o.dailyLimit;
       premiumNote =
         daysLeft < 0
@@ -780,9 +781,20 @@ export function libraryView(initialTab, message) {
         ${o.notice ? `<p class="warn">${esc(o.notice)}</p>` : ''}
         ${premiumNote}
         <div class="row-inline"><span class="dl-key">Premium bis</span><input type="date" data-premium-until value="${esc(o.premiumUntil ?? '')}"></div>
-        <div class="row-inline"><span class="dl-key">Pro Tag</span><select data-dl-limit>${[500, 1000, 1500, 2000, 3000].map((n) => `<option value="${n}" ${n === o.dailyLimit ? 'selected' : ''}>${num(n)} Songs</option>`).join('')}</select></div>
-        <div class="panel-sub">Qualität gerade: ${esc(o.quality?.name ?? '?')}</div>
+        <div class="row-inline"><span class="dl-key">Pro Tag</span><select data-dl-limit>${[500, 1000, 1500, 2000, 3000].map((n) => `<option value="${n}" ${n === o.dailyLimit ? 'selected' : ''}>${num(n)} Songs</option>`).join('')}</select>${free ? '<span class="muted">mit Premium</span>' : ''}</div>
+        <div class="panel-sub">Qualität gerade: ${esc(o.quality?.name ?? '?')}${free ? '' : ' · Premium aktiv'}</div>
       </div>
+      ${
+        free
+          ? html`<div class="panel free-mode">
+        <div class="panel-title">Gratis-Modus</div>
+        <div class="panel-sub">Kein Deezer Premium: Deemix lädt nur MP3 128. Tonspur lädt deshalb nur gezielt – Spotify-Sync, Suche und deine eigenen Listen (Wünsche, Künstler, Verlauf), höchstens so viele am Tag wie unten eingestellt. Die großen Sammlungs-Kategorien und der KI-Autopilot warten auf Premium. Alles unter 320 kbps findet später das Qualitäts-Upgrade (Status → Qualität) und ersetzt es – Playlists bleiben erhalten.</div>
+        <div class="row-inline"><span class="dl-key">Pro Tag ohne Premium</span><select data-free-limit>${(o.freeLimits ?? [0, 100, 250, 500]).map((n) => `<option value="${n}" ${n === o.freeLimit ? 'selected' : ''}>${n ? `${num(n)} Songs` : 'nichts aus der Warteschlange'}</option>`).join('')}</select></div>
+        <div class="panel-sub">Neues Premium? Datum oben eintragen oder hier tippen – beim nächsten Download lädt Tonspur wieder in 320 (sonst prüft es alle 6 Stunden selbst).</div>
+        <div class="row-buttons"><button class="btn small" data-reprobe>Premium prüfen</button></div>
+      </div>`
+          : ''
+      }
       ${
         o.groups.length
           ? html`<div class="col-group"><h2>Als Nächstes</h2></div>
@@ -1131,6 +1143,7 @@ export function libraryView(initialTab, message) {
         <span class="muted">${num(a.added)} nachgeladen (${pct} %) · ${num(a.queue)} in der Warteschlange</span></div>
       <div class="chip-group" style="justify-content:flex-start">${a.presets.map((p) => `<span class="chip ${p.done ? 'on' : ''}" title="${p.done ? 'erledigt' : p.skipped ? 'übersprungen (KI-Fehler)' : 'offen'}"${p.skipped ? ' style="opacity:.45;text-decoration:line-through"' : ''}>${esc(p.title)}</span>`).join('')}</div>
       <div class="panel-sub">${open ? `${open} Vorlagen offen` : 'Alle Vorlagen erledigt'}${skipped ? ` · ${skipped} übersprungen` : ''}${a.lastAt ? ` · zuletzt ${esc(t(a.lastAt))}` : ''}${a.running ? ' · arbeitet gerade …' : ''}</div>
+      ${a.free ? '<p class="warn">Gratis-Modus (kein Premium): der Autopilot pausiert, bis Deemix wieder in 320 lädt.</p>' : ''}
       ${a.lastError ? `<p class="warn">${esc(a.lastError)}</p>` : ''}
       ${a.log?.length ? `<details><summary>Verlauf</summary>${a.log.map((l) => `<div><span class="muted">${esc(t(l.at))}</span> ${esc(l.text)}</div>`).join('')}</details>` : ''}
       <div class="row-buttons"><button class="btn small" data-auto-run ${st.busy || a.running || !st.ai.configured ? 'disabled' : ''}>Jetzt eine Runde</button></div>
@@ -1745,6 +1758,10 @@ export function libraryView(initialTab, message) {
         await api.saveSettings({ premiumUntil: t.value });
         toast('Gespeichert');
         render();
+      } else if (t.matches('[data-free-limit]')) {
+        await api.setCollection({ freeLimit: Number(t.value) });
+        toast(Number(t.value) ? `Ohne Premium: höchstens ${t.value} am Tag` : 'Ohne Premium: nichts aus der Warteschlange');
+        render();
       } else if (t.matches('[data-dl-limit]')) {
         await api.setCollection({ dailyLimit: Number(t.value) });
         toast(`Tageslimit: ${t.value}`);
@@ -1869,6 +1886,8 @@ export function libraryView(initialTab, message) {
       navigator.clipboard?.writeText(el.dataset.copy).then(() => toast('Kopiert'), () => {});
     } else if ((el = t.closest('[data-cleanup-run]'))) {
       if (confirm('Die angezeigten Songs jetzt endgültig löschen?')) act(el, () => api.runCleanup(), (r) => `${r.deleted.length} Songs gelöscht`);
+    } else if ((el = t.closest('[data-reprobe]'))) {
+      act(el, () => api.reprobe(), 'Beim nächsten Download wird Premium geprüft');
     } else if ((el = t.closest('[data-upgrade-start]'))) {
       act(el, () => api.startUpgrade(), (r) => `${r.started} Songs werden gesucht und in 320 neu geladen – Fortschritt unter Downloads`);
     } else if ((el = t.closest('[data-upgrade-reset]'))) {

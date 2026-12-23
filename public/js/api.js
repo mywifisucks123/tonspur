@@ -87,6 +87,7 @@ export const api = {
   runCleanup: () => request('/cleanup/run', { method: 'POST' }),
   upgrade: () => request('/upgrade'),
   startUpgrade: () => request('/upgrade', { method: 'POST' }),
+  reprobe: () => request('/deemix/reprobe', { method: 'POST' }),
   resetUpgrade: () => request('/upgrade/reset', { method: 'POST' }),
   lyrics: () => request('/lyrics'),
   runLyrics: (retryNone) => request('/lyrics/run', { method: 'POST', body: { retryNone } }),

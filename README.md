@@ -108,9 +108,13 @@ Unter Künstler schlägt Tonspur zusätzlich ähnliche Künstler vor (bei Deezer
 
 Auf spotify.com/account/privacy den „Erweiterten Streamingverlauf“ anfordern (dauert bis zu 30 Tage), die ZIP hochladen und „ab X-mal gehört“ wählen. Tonspur zählt Wiedergaben ab 30 Sekunden, gleicht mit Deezer ab und legt „Meistgehört (Spotify)“ und „Wiederentdecken (Spotify)“ (seit 2 Jahren nicht gehört) an. Geladen wird vor der Sammlung in MP3 320; was Deezer nicht hat, kommt von YouTube.
 
+## Ohne Premium: Gratis-Modus
+
+Lädt Deemix nur noch MP3 128 (Premium abgelaufen oder „Premium bis“ überschritten), schaltet Tonspur in den Gratis-Modus: Spotify-Sync, Suche und die eigenen Listen (Wünsche, Künstler, Verlauf, Imports) laden weiter in 128, aus der Warteschlange höchstens „Pro Tag ohne Premium“ (0/100/250/500, Standard 250). Die großen Sammlungs-Kategorien und der KI-Autopilot warten auf Premium. Alles unter 320 kbps ersetzt später das Qualitäts-Upgrade – Playlists bleiben erhalten. Ob Premium wieder da ist, prüft Tonspur alle 6 Stunden beim nächsten Download (nicht, solange „Premium bis“ in der Vergangenheit liegt) – oder sofort per „Premium prüfen“ unter Downloads.
+
 ## Einmal im Jahr Deezer Premium
 
-1. Premium abschließen, `docker compose -f homeserver.compose.yml restart tonspur` (erst dann versucht Deemix wieder 320).
+1. Premium abschließen, unter Downloads „Premium bis“ auf das neue Datum setzen (oder „Premium prüfen“) – ab dem nächsten Download lädt Deemix wieder 320.
 2. Bibliothek → Status → Qualität: alles unter 320 kbps neu laden.
 3. Bibliothek → Sammlung → „Alle neu zusammenstellen“: neue Hits kommen dazu.
 4. Ggf. neuen Spotify-Datenexport hochladen.
@@ -146,7 +150,7 @@ Ordner in Manet: Jellyfin kennt keine Playlist-Ordner, aber Sammlungen – Manet
 
 Jahrzehnte (60er bis 2020er), Genres, International (Arabisch und Türkisch, Klassiker und Aktuelles), Stimmungen (Gute Laune, Traurig, Romantisch, Sinnlich, Party …) und Aktivitäten (Gym, Laufen, Roadtrip, Wandern, Fokus, Kochen …) auswählen, je Kategorie 100 bis 2.000 Songs. Tonspur sucht bei Deezer passende Playlists (Redaktions-Playlists bevorzugt) und nimmt die Songs, die dort am häufigsten vorkommen, danach nach Deezer-Beliebtheit. Songs in mehreren Kategorien werden nur einmal geladen. Jede Kategorie wird eine Jellyfin-Playlist „<Name> (Sammlung)“.
 
-Geladen wird nur über Deemix in MP3 320 (kein YouTube-Rückfall), höchstens 20 gleichzeitig und bis zum Tageslimit (Standard 1.000). Das Limit zählt fertige Downloads – Fehlschläge fressen es nicht auf; zum Schutz des Deezer-Kontos sind höchstens 1,5 × Limit Versuche pro Tag erlaubt. Vorübergehende Fehler (Zeitüberschreitung, Neustart, Deemix kurz weg) werden bis zu 2 Mal automatisch wiederholt, „nicht verfügbar“ nicht. Lädt Deemix nur noch 128 (Premium abgelaufen), wartet die Sammlung. Vor dem Start prüft Tonspur den freien Speicher (~9 MB pro Song).
+Geladen wird nur über Deemix in MP3 320 (kein YouTube-Rückfall), höchstens 20 gleichzeitig und bis zum Tageslimit (Standard 1.000). Das Limit zählt fertige Downloads – Fehlschläge fressen es nicht auf; zum Schutz des Deezer-Kontos sind höchstens 1,5 × Limit Versuche pro Tag erlaubt. Vorübergehende Fehler (Zeitüberschreitung, Neustart, Deemix kurz weg) werden bis zu 2 Mal automatisch wiederholt, „nicht verfügbar“ nicht. Lädt Deemix nur noch 128 (Premium abgelaufen), warten die Kategorien (siehe Gratis-Modus). Vor dem Start prüft Tonspur den freien Speicher (~9 MB pro Song).
 
 Jellyfin nur nachts aktualisieren (Status → Jellyfin-Aktualisierung, Standard an): Neue Downloads meldet Tonspur nur zwischen 02 und 06 Uhr an Jellyfin – dann auch während weiter geladen wird. Tagsüber bleibt Jellyfin für Manet und Finamp frei, neue Songs erscheinen am nächsten Morgen. Im Homeserver-Compose hat Deemix doppelte CPU-Priorität, Jellyfin ein Viertel.
 

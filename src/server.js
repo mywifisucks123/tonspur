@@ -213,6 +213,7 @@ api.post('/settings', async (req, res) => {
   const r = await settings.update(req.body ?? {});
   if (req.body?.cleanup) cleanupView.invalidate(); // andere Frist → neu auswerten
   if (req.body?.scanNight !== undefined) scan.replan();
+  if (req.body?.premiumUntil !== undefined) deemix.premiumHint(r.premiumUntil);
   res.json(r);
 });
 api.post('/notify/test', async (_req, res) => {
@@ -310,6 +311,8 @@ api.get('/collection', async (_req, res) => res.json(await collection.status()))
 api.post('/collection', async (req, res) => res.json(await collection.update(req.body ?? {})));
 api.get('/lyrics', (_req, res) => res.json(lyrics.status()));
 api.post('/lyrics/run', (req, res) => res.json(lyrics.start({ retryNone: Boolean(req.body?.retryNone) })));
+// „Premium prüfen“: beim nächsten Download wieder in bester Qualität versuchen
+api.post('/deemix/reprobe', (_req, res) => res.json(deemix.reprobe()));
 api.post('/upgrade/reset', async (_req, res) => {
   await upgrade.reset();
   upgradeView.invalidate();
@@ -517,6 +520,9 @@ app.use((req, res, next) => {
 });
 
 await settings.init();
+// Abgelaufenes Premium sofort berücksichtigen (Gratis-Modus) – und jede Stunde, falls das Datum überschritten wird
+deemix.premiumHint(settings.get().premiumUntil);
+setInterval(() => deemix.premiumHint(settings.get().premiumUntil), 60 * 60 * 1000).unref();
 await jellyfin.initOwner();
 await jellyfin.initSession();
 await Promise.all([favorites.init(), downloads.init(), scan.init(), resolver.init(), soundcloud.init(), imports.init(), spotify.init()]);

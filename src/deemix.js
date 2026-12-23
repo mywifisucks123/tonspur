@@ -74,16 +74,52 @@ export function login({ force = false } = {}) {
 }
 
 // Qualitätsstufen von oben nach unten. Konten ohne HiFi/Premium bekommen von Deemix
-// "CantStream", dann geht es eine Stufe tiefer – und dabei bleibt es bis zum Neustart.
+// "CantStream", dann geht es eine Stufe tiefer. Ob Premium wieder da ist, prüft Tonspur alle
+// 6 Stunden (beim nächsten Download wird wieder oben angefangen) – oder sofort per „Premium prüfen“.
 const LADDER = [9, 3, 1];
 const BITRATE_NAMES = { 9: 'FLAC', 3: 'MP3 320', 1: 'MP3 128' };
+const REPROBE_MS = Number(process.env.DEEMIX_REPROBE_MS) || 6 * 60 * 60 * 1000;
 let effectiveBitrate = config.deemix.bitrate;
+let premiumOver = false; // „Premium bis“ liegt in der Vergangenheit → nicht alle 6 h neu probieren
+let checkedAt = null;
 
 export const quality = () => ({
   bitrate: effectiveBitrate,
   name: BITRATE_NAMES[effectiveBitrate] ?? String(effectiveBitrate),
   reduced: effectiveBitrate !== config.deemix.bitrate,
+  // Gratis-Modus: kein MP3 320 → nur gezielte Downloads in 128, später per Upgrade ersetzen
+  free: effectiveBitrate < 3,
+  checkedAt,
 });
+
+/** Beim nächsten Download wieder in bester Qualität versuchen (z. B. nach neuem Premium). */
+export function reprobe(reason = 'Premium wird beim nächsten Download geprüft') {
+  if (effectiveBitrate === config.deemix.bitrate) return quality();
+  effectiveBitrate = config.deemix.bitrate;
+  log('deemix', reason);
+  return quality();
+}
+
+/**
+ * „Premium bis“ aus den Einstellungen: abgelaufen → gleich in den Gratis-Modus (statt erst
+ * Fehlschläge zu sammeln); in der Zukunft → neu prüfen.
+ */
+export function premiumHint(until, now = new Date()) {
+  const over = Boolean(until) && new Date(`${until}T23:59:59`) < now;
+  // Nur beim Übergang (Start, Datum überschritten) – ein „Premium prüfen“ danach bleibt gültig
+  if (over && !premiumOver && effectiveBitrate >= 3) {
+    effectiveBitrate = 1;
+    log('deemix', `Premium lief bis ${until} → Gratis-Modus (MP3 128)`);
+  } else if (!over && premiumOver) {
+    reprobe('Neues Premium-Datum → beim nächsten Download wird wieder in bester Qualität geladen');
+  }
+  premiumOver = over;
+  return quality();
+}
+
+setInterval(() => {
+  if (!premiumOver && effectiveBitrate < config.deemix.bitrate) reprobe('Regelmäßige Prüfung: ist Premium wieder aktiv?');
+}, REPROBE_MS).unref();
 
 async function add(link, bitrate) {
   for (let attempt = 0; attempt < 2; attempt++) {
@@ -116,14 +152,18 @@ export async function addToQueue(type, id, { minBitrate = 0 } = {}) {
     if (res?.result === false) {
       if (res.errid === 'AlreadyInQueue') return [fallbackUuid];
       const lower = LADDER.find((b) => b < bitrate);
-      if (res.errid === 'CantStream' && lower && lower >= minBitrate) {
+      if (res.errid === 'CantStream' && lower) {
+        // Das Konto darf diese Stufe nicht → merken, auch wenn dieser Download sie verlangt hätte
         log('deemix', `Konto darf ${BITRATE_NAMES[bitrate]} nicht laden → ${BITRATE_NAMES[lower]}`);
         effectiveBitrate = lower;
-        continue;
+        checkedAt = Date.now();
+        if (lower >= minBitrate) continue;
+        throw new HttpError(409, `Deemix lädt gerade nur ${BITRATE_NAMES[lower]}`);
       }
       if (res.errid === 'CantStream' && minBitrate) throw new HttpError(502, `Deemix: in ${BITRATE_NAMES[bitrate]} nicht verfügbar`);
       throw new HttpError(502, `Deemix: ${res.errid ?? 'addToQueue fehlgeschlagen'}`);
     }
+    checkedAt = Date.now();
     const objs = [res?.data?.obj ?? res?.obj].flat().filter(Boolean);
     const uuids = objs.map((o) => o.uuid).filter(Boolean);
     return uuids.length ? uuids : [fallbackUuid];
