@@ -53,7 +53,7 @@ export class TtlCache {
   }
 }
 
-/** Begrenzt parallele Aufgaben; dringende Aufgaben werden vorgezogen. */
+/** Begrenzt parallele Hintergrund-Aufgaben; dringende laufen sofort. */
 export class Limiter {
   constructor(concurrency) {
     this.concurrency = concurrency;
@@ -61,7 +61,7 @@ export class Limiter {
     this.queue = [];
   }
 
-  run(fn, { urgent = false } = {}) {
+  run(fn, { urgent = false, key } = {}) {
     return new Promise((resolve, reject) => {
       const task = () => {
         this.active++;
@@ -70,13 +70,20 @@ export class Limiter {
           .then(resolve, reject)
           .finally(() => {
             this.active--;
-            this.queue.shift()?.();
+            if (this.active < this.concurrency) this.queue.shift()?.();
           });
       };
-      if (this.active < this.concurrency) task();
-      else if (urgent) this.queue.unshift(task);
+      task.key = key;
+      // Dringendes (angetippter Song) wartet nie auf Vorab-Aufträge
+      if (urgent || this.active < this.concurrency) task();
       else this.queue.push(task);
     });
+  }
+
+  /** Einen wartenden Auftrag sofort starten (Song wurde inzwischen angetippt). */
+  promote(key) {
+    const idx = this.queue.findIndex((t) => t.key === key);
+    if (idx >= 0) this.queue.splice(idx, 1)[0]();
   }
 }
 
@@ -120,3 +127,47 @@ export async function writeJson(file, data) {
 
 export const log = (scope, ...args) =>
   console.log(new Date().toISOString().slice(11, 19), `[${scope}]`, ...args);
+
+export function debounce(fn, ms) {
+  let t;
+  return (...args) => {
+    clearTimeout(t);
+    t = setTimeout(() => fn(...args), ms);
+  };
+}
+
+/**
+ * Teure Auswertung im Hintergrund: liefert sofort den letzten Stand (und frischt ihn auf, wenn
+ * älter als maxAge). Gibt es noch keinen, wird höchstens `wait` ms gewartet, sonst { computing: true }.
+ */
+export function backgroundValue(fn, { maxAge = 10 * 60 * 1000, wait = 3000 } = {}) {
+  let value = null;
+  let at = 0;
+  let running = null;
+  const refresh = () =>
+    (running ??= Promise.resolve()
+      .then(fn)
+      .then((v) => {
+        value = v;
+        at = Date.now();
+        return v;
+      })
+      .finally(() => {
+        running = null;
+      }));
+  return {
+    async get() {
+      if (value && Date.now() - at < maxAge) return value;
+      const p = refresh();
+      p.catch(() => {});
+      if (value) return value;
+      const r = await Promise.race([p, new Promise((res) => setTimeout(() => res(null), wait))]);
+      return r ?? { computing: true };
+    },
+    invalidate() {
+      at = 0;
+    },
+    /** Letzter Stand ohne Neuberechnung (oder null). */
+    peek: () => value,
+  };
+}
